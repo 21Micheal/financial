@@ -44,6 +44,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     last_name = models.CharField(max_length=100)
     role = models.CharField(max_length=50, choices=Role.choices, default=Role.FINANCIAL_USER)
 
+    # Keycloak subject (`sub`). Durable identity link; email is only used to bind on first login.
+    keycloak_id = models.CharField(max_length=64, unique=True, null=True, blank=True, db_index=True)
+
     # Platform admin flags (for break-glass access)
     is_staff = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)

@@ -33,7 +33,8 @@ def _user_payload(user):
         "organization_id": str(user.organization.id) if user.organization else None,
         "is_staff": user.is_staff,
         "is_superuser": user.is_superuser,
-        "must_change_password": user.must_change_password,
+        "must_change_password": bool(user.must_change_password and user.has_usable_password),
+        "has_usable_password": user.has_usable_password,
     }
 
 

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
-import { Search, X, AlertTriangle, Layers } from "../components/ui/icons";
+import { Link, useNavigate } from "react-router-dom";
+import { Search, X, AlertTriangle, Layers, Users } from "../components/ui/icons";
 import { clsx } from "../components/ui/clsx";
 import { useAuthStore } from "../store/authStore";
 import { launcherAPI } from "../services/api";
@@ -71,7 +71,8 @@ export default function LauncherPage() {
   const [selectedFilter, setSelectedFilter] = useState<"ALL" | AccessStatus>("ALL");
 
   const navigate = useNavigate();
-  const { logout } = useAuthStore();
+  const { logout, user } = useAuthStore();
+  const canManageUsers = user?.role === "platform_admin" || user?.role === "admin";
 
   useEffect(() => {
     const fetchSystems = async () => {
@@ -276,6 +277,15 @@ export default function LauncherPage() {
       <WorkspaceCommandBar
         actions={
           <div className="flex items-center gap-2 text-xs text-white/90">
+            {canManageUsers && (
+              <Link
+                to="/users"
+                className="inline-flex items-center gap-1.5 border border-white/25 bg-white/10 px-2.5 py-1 font-semibold text-white transition hover:bg-white/20"
+              >
+                <Users className="h-3.5 w-3.5" />
+                Manage users
+              </Link>
+            )}
             <span className="hidden md:inline text-white/80">Active Spokes:</span>
             <span className="bg-white/20 px-2 py-0.5 font-semibold text-white">
               {readyCount} of {systems.length}

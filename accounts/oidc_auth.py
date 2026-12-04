@@ -65,8 +65,16 @@ def validate_id_token(raw_token: str) -> dict[str, Any]:
 
 
 def resolve_financial_user(claims: dict[str, Any]):
+    """Map a Keycloak identity to a local Hub user (strict allowlist — never JIT-create).
+
+    Match order:
+      1. claims['sub'] → User.keycloak_id
+      2. email → existing User; on success bind keycloak_id = sub (first link)
+      3. optional legacy financial_user_id claim → User.id (also bind sub if present)
+    """
     from .models import User
 
+    sub = (claims.get("sub") or "").strip()
     email = (
         claims.get("email")
         or claims.get("preferred_username")
@@ -76,10 +84,21 @@ def resolve_financial_user(claims: dict[str, Any]):
     user_id = claims.get("financial_user_id")
 
     user = None
-    if user_id:
-        user = User.objects.filter(id=user_id).first()
+    if sub:
+        user = User.objects.filter(keycloak_id=sub).first()
+
     if user is None and email:
         user = User.objects.filter(email=email).first()
+        if user is not None and sub and user.keycloak_id != sub:
+            user.keycloak_id = sub
+            user.save(update_fields=["keycloak_id"])
+
+    if user is None and user_id:
+        user = User.objects.filter(id=user_id).first()
+        if user is not None and sub and not user.keycloak_id:
+            user.keycloak_id = sub
+            user.save(update_fields=["keycloak_id"])
+
     if user is None:
         raise ValueError(
             "No matching financial-system user exists for this Keycloak identity."

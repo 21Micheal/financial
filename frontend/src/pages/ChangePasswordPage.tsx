@@ -41,9 +41,22 @@ export default function ChangePasswordPage() {
           ACCOUNT SECURITY
         </span>
         <h1 className="text-xl font-bold text-[#182332]">Change Password</h1>
-        <p className="text-xs text-slate-500 mt-1 mb-5">
+        <p className="text-xs text-slate-500 mt-1 mb-4">
           You must set a new password before continuing to your workspace.
         </p>
+        {user?.email && (
+          <div className="mb-5 rounded-md border border-[#d6dee9] bg-[#f6fafe] px-3 py-2">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              Account
+            </div>
+            <div className="text-sm font-semibold text-[#0b2545]">{user.email}</div>
+            {(user.first_name || user.last_name) && (
+              <div className="text-xs text-slate-500">
+                {[user.first_name, user.last_name].filter(Boolean).join(" ")}
+              </div>
+            )}
+          </div>
+        )}
 
         {error && (
           <div className="mb-4 bg-red-50 border border-red-200 text-red-800 text-xs p-3 rounded-md">

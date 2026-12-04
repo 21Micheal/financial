@@ -2,31 +2,35 @@
 
 ## Overview
 
-The Financial System is the SSO/identity hub for a multi-system platform. It serves as the primary identity backend, federating authentication to Keycloak via a User Storage SPI, and provides a launcher interface for accessing licensed systems.
+The Financial System is the licensing/launcher hub for a multi-system platform.
+**Keycloak** (`~/Projects/idp`) owns identity (passwords, MFA, Microsoft Entra).
+This Hub stores only local RBAC / membership (`role`, `organization`, `is_active`)
+keyed by Keycloak’s immutable `sub` (`User.keycloak_id`).
 
 ## Architecture
 
 ### Core Components
 
-1. **Django Backend** (`/backend`)
-   - User management and authentication
-   - Organization and licensing management
-   - Internal IDP API for Keycloak federation
-   - Audit logging for all events
+1. **Django Backend**
+   - Local user RBAC, organization, and licensing
+   - OIDC exchange (strict allowlist by `sub` / email bind)
+   - Keycloak Admin API sync for create/enable/disable
+   - Authorization-only internal API for optional token mappers
+   - Audit logging
 
 2. **React Frontend** (`/frontend`)
-   - Config-driven login UI (Keycloak/native)
+   - Keycloak SSO login UI
    - System launcher with SSO redirects
    - Break-glass emergency access support
 
-3. **Keycloak Integration** (`~/Projects/SSO`)
-   - User Storage SPI federates to financial system
-   - Live-claim protocol mappers for role injection
-   - OIDC client configuration
+3. **Keycloak** (`~/Projects/idp`)
+   - Native user store (no User Storage SPI)
+   - Optional live-claim protocol mappers (soft-skip)
+   - `financial-admin` service account for Hub provisioning
 
 ### Data Model
 
-- **User**: Platform users with roles and organization assignment
+- **User**: Local membership with `keycloak_id`, role, organization; local passwords only for break-glass platform admins
 - **ClientOrganization**: Client organizations that license systems
 - **SystemLicense**: System licenses per organization
 - **AuditLog**: Immutable audit trail
@@ -39,7 +43,8 @@ See `.env.example` for all available variables:
 
 - `AUTH_MODE`: `keycloak` (SSO) or `native` (standalone)
 - `DATABASE_URL`: PostgreSQL connection string
-- `FINANCIAL_INTERNAL_IDP_API_KEY`: Shared secret for Keycloak SPI
+- `FINANCIAL_INTERNAL_IDP_API_KEY`: Shared secret for mapper authorization API
+- `KEYCLOAK_ADMIN_CLIENT_SECRET`: Secret for `financial-admin` Admin REST client
 - `FRONTEND_URL`: Frontend URL for redirects
 
 ### Docker Services
@@ -60,24 +65,33 @@ Services:
 
 ## Keycloak Integration
 
-### User Storage SPI
+Keycloak is the identity source of truth. Hub login resolves `claims.sub` →
+`User.keycloak_id` (falling back to email bind on first match). Unknown users
+are **denied** (strict allowlist — no JIT local create).
 
-The financial system provides an internal IDP API at `/api/v1/internal/idp/`
-(`Authorization: Bearer <FINANCIAL_INTERNAL_IDP_API_KEY>`):
+### Provisioning
 
-- `GET /users/lookup/` — id, email, or username
-- `GET /users/search/` — q, first, max, count
-- `POST /users/validate-password/`
-- `POST /users/` — write-through create
-- `PATCH /users/{id}/` — profile
-- `PUT /users/{id}/password/`
-- `GET /users/{id}/authorization/` and `GET /users/authorization/?email=` — financial_role, permissions, organization_id, is_staff
+1. Create/disable users in Django admin (or future Hub UI) — syncs to Keycloak
+   via Admin REST (`KEYCLOAK_ADMIN_CLIENT_ID` / `KEYCLOAK_ADMIN_CLIENT_SECRET`).
+2. One-time migration: `python manage.py sync_users_to_keycloak`
+   (does **not** import Django password hashes; sets `UPDATE_PASSWORD` unless
+   `--skip-required-actions`).
+3. Microsoft Entra users may be auto-created in Keycloak; Hub access still
+   requires a pre-provisioned local User row.
+
+### Authorization API (mapper enrichment)
+
+`/api/v1/internal/idp/` (`Authorization: Bearer <FINANCIAL_INTERNAL_IDP_API_KEY>`):
+
+- `GET /users/{id}/authorization/` and `GET /users/authorization/?email=` /
+  `?keycloak_id=` — `financial_role`, `organization_id`, `is_staff`, `enabled`
+- Former SPI CRUD / password endpoints return **410 Gone**
 
 ### Configuration
 
-1. Set `FINANCIAL_INTERNAL_IDP_API_KEY` in both `financial-system/.env` and `SSO/.env`
-2. Configure Keycloak realm with User Storage SPI pointing to financial system
-3. Add protocol mappers for `financial_role`, `organization_id`, `is_staff`
+1. Set mapper secret in both `financial-system/.env` and `idp/.env`
+2. Set `KEYCLOAK_ADMIN_CLIENT_SECRET` to match `financial-admin` in `idp-dev`
+3. Join `idp-network` so `keycloak:8080` resolves
 
 ## Launcher System
 
@@ -132,10 +146,10 @@ See `BREAK_GLASS_README.md` for complete documentation.
 - `GET /api/v1/launcher/systems/` - List licensed systems
 - `POST /api/v1/launcher/sso/<system>/` - Initiate SSO redirect
 
-### Internal IDP API
+### Internal authorization API
 
 Mounted at `/api/v1/internal/idp/` with bearer `FINANCIAL_INTERNAL_IDP_API_KEY`.
-See User Storage SPI section above.
+Authorization lookup only — see Keycloak Integration above.
 
 ## Development
 
@@ -176,19 +190,14 @@ All significant events are logged in the audit log:
 - System role events (role_granted, role_revoked)
 - SSO events (system_access_granted, system_access_denied)
 
-## Migration from DMS
+## Cutover notes (Keycloak as identity SoT)
 
-The financial system is the identity backend. DMS (`version2`) is a Keycloak
-relying party with a role-only internal API.
-
-On the work computer (Docker):
-
-1. `openssl rand -hex 32` → same `FINANCIAL_INTERNAL_IDP_API_KEY` in financial and SSO `.env`; a **different** secret for `DMS_INTERNAL_IDP_API_KEY` in SSO, IDM, and financial.
-2. `docker compose up --build` SSO, then financial, then IDM. Join `idp-network`.
-3. Rebuild Keycloak (`kc.sh build` via image build). Admin: disable DMS user-storage, add `financial-user-storage`, clear stale local users if lookup is wrong.
-4. Login `financial-client` at `:3001` → launcher → DMS card provisioned vs not → redirect to `:3000` with no extra prompt when provisioned.
-5. Break-glass: `http://localhost:8001/operations/console` as staff when `AUTH_MODE=keycloak`.
-6. IDM `AUTH_MODE=native` still uses the existing form and never talks to Keycloak.
+1. `openssl rand -hex 32` → mapper secrets + `KEYCLOAK_ADMIN_CLIENT_SECRET` (match `idp` realm `financial-admin`).
+2. `docker compose down -v && up --build` in `~/Projects/idp` (drops old User Federation).
+3. Start financial-system on `idp-network`; run migrations; `sync_users_to_keycloak`.
+4. Login `financial-client` at `:3001` → launcher → DMS when provisioned.
+5. Break-glass: `http://localhost:8001/operations/console` for platform admins when Keycloak is down.
+6. IDM/DMS full `sub` cutover is a separate pass; DMS remains a relying party.
 
 ## Security Considerations
 
@@ -207,12 +216,12 @@ On the work computer (Docker):
 - Check DATABASE_URL in .env
 - Ensure network connectivity between containers
 
-### Keycloak Federation Issues
+### Keycloak / SSO Issues
 
-- Verify FINANCIAL_INTERNAL_IDP_API_KEY matches in both .env files
-- Check internal IDP API is accessible from Keycloak container
-- Review Keycloak logs for SPI errors
-- Verify protocol mapper configuration
+- Verify `KEYCLOAK_ADMIN_CLIENT_SECRET` matches `financial-admin` in idp-dev
+- Confirm local `User.keycloak_id` / email allowlist row exists (strict)
+- Mapper soft-skips if Hub is down — check Hub OIDC exchange errors instead
+- Review Keycloak logs for Admin API / broker login failures
 
 ### Frontend Build Issues
 
@@ -225,7 +234,7 @@ On the work computer (Docker):
 For issues or questions:
 - Platform operations team
 - Review audit logs for troubleshooting
-- Check Keycloak admin console for federation status
+- Check Keycloak admin console for users / Microsoft IdP status
 
 
 

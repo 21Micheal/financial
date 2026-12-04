@@ -198,7 +198,8 @@ SIMPLE_JWT = {
 # Auth Mode — now always "keycloak" (native login removed)
 AUTH_MODE = "keycloak"
 
-# Internal IDP API Key (must match FINANCIAL_INTERNAL_IDP_API_KEY in SSO/.env)
+# Internal authorization API key for Keycloak live mappers (claims enrichment only).
+# Must match FINANCIAL_INTERNAL_IDP_API_KEY in ~/Projects/idp/.env.
 FINANCIAL_INTERNAL_IDP_API_KEY = env("FINANCIAL_INTERNAL_IDP_API_KEY", default="")
 FINANCIAL_INTERNAL_API_BASE_URL = env("FINANCIAL_INTERNAL_API_BASE_URL", default="http://financial-backend:8001/api/v1/internal/idp")
 
@@ -216,6 +217,11 @@ OIDC_OP_JWKS_ENDPOINT = env(
     default=f"{KEYCLOAK_INTERNAL_URL}/realms/{KEYCLOAK_REALM}/protocol/openid-connect/certs",
 )
 OIDC_JWKS_CACHE_TTL = env.int("OIDC_JWKS_CACHE_TTL", default=3600)
+
+# Hub → Keycloak Admin REST (financial-admin confidential client in idp-dev realm).
+KEYCLOAK_ADMIN_CLIENT_ID = env("KEYCLOAK_ADMIN_CLIENT_ID", default="financial-admin")
+KEYCLOAK_ADMIN_CLIENT_SECRET = env("KEYCLOAK_ADMIN_CLIENT_SECRET", default="")
+KEYCLOAK_ADMIN_SYNC_ENABLED = env.bool("KEYCLOAK_ADMIN_SYNC_ENABLED", default=True)
 
 # Launcher: DMS integration
 DMS_INTERNAL_API_BASE_URL = env(
