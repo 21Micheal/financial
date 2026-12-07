@@ -2,8 +2,7 @@ import { useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, LogOut, User as UserIcon } from "../ui/icons";
 import { clsx } from "../ui/clsx";
 import { useAuthStore } from "../../store/authStore";
-import { oidcLogout } from "../../lib/oidcClient";
-import { authAPI } from "../../services/api";
+import { useSignOut } from "../../lib/useSignOut";
 
 interface LayoutProps {
   children: ReactNode;
@@ -21,19 +20,8 @@ export function Layout({
   sidebarFooter,
 }: LayoutProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const { user, logout, idToken, refreshToken } = useAuthStore();
-
-  const handleLogout = async () => {
-    if (refreshToken) {
-      try {
-        await authAPI.logout(refreshToken);
-      } catch {
-        /* ignore */
-      }
-    }
-    logout();
-    await oidcLogout(idToken);
-  };
+  const { user } = useAuthStore();
+  const handleLogout = useSignOut();
 
   const toggleSidebar = () => setSidebarCollapsed((prev) => !prev);
 

@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { BookOpen } from "lucide-react";
 import { Search, X, AlertTriangle, Layers, Users } from "../components/ui/icons";
 import { clsx } from "../components/ui/clsx";
 import { useAuthStore } from "../store/authStore";
@@ -148,8 +149,16 @@ export default function LauncherPage() {
       sidebar={(collapsed) => (
         <div className="py-2">
           {collapsed ? (
-            /* Collapsed mini-bar: squared icon buttons with status dot */
+            /* Collapsed mini-bar: core financial modules + connected spokes */
             <div className="flex flex-col items-center space-y-2 px-1 py-1">
+              <Link
+                to="/gl"
+                title="General Ledger (Financial System Module)"
+                className="flex h-9 w-9 items-center justify-center border border-[#9ECAE8] bg-[#C2E7FF] text-xs font-bold text-[#001D35] transition-colors hover:bg-[#AEDDFF]"
+              >
+                GL
+              </Link>
+              <div className="my-1 h-px w-6 bg-[#D5D9DD]" aria-hidden="true" />
               {systems.map((system) => {
                 const status = getSystemStatus(system);
                 const isReady = status === "ready";
@@ -182,9 +191,36 @@ export default function LauncherPage() {
               })}
             </div>
           ) : (
-            /* Expanded nav: neatly arranged, left-aligned, squared active item */
-            <div className="space-y-1 px-2">
-              {systems.map((system) => {
+            /* Expanded nav: core financial modules separated from connected spokes */
+            <div className="space-y-4 px-2">
+              <div>
+                <p className="px-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Financial Modules
+                </p>
+                <Link
+                  to="/gl"
+                  className="flex w-full items-center gap-2.5 border-l-4 border-transparent px-2.5 py-2 text-left text-[#1F2933] transition-colors hover:border-[#287EAD] hover:bg-[#EAF1FB]"
+                >
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center border border-[#9ECAE8] bg-[#C2E7FF] text-[#001D35]">
+                    <BookOpen className="h-3.5 w-3.5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-semibold text-[#1F2933]">
+                      General Ledger
+                    </span>
+                    <span className="block truncate text-[10px] text-slate-500">
+                      Core accounting
+                    </span>
+                  </div>
+                </Link>
+              </div>
+
+              <div>
+                <p className="px-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Service Providers
+                </p>
+                <div className="space-y-1">
+                  {systems.map((system) => {
                 const status = getSystemStatus(system);
                 const isReady = status === "ready";
                 const isSelected = selectedSystem === system.system;
@@ -252,6 +288,8 @@ export default function LauncherPage() {
                   No licensed systems found.
                 </div>
               )}
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -369,6 +407,64 @@ export default function LauncherPage() {
             </button>
           </div>
         )}
+
+        {/* ── Financial System Modules (Internal Core) ─────────────────── */}
+        <section className="space-y-3">
+          <div className="flex items-baseline justify-between">
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#287EAD]">
+                FINANCIAL SYSTEM MODULES
+              </span>
+              <h3 className="text-base font-bold text-[#182332]">
+                Core Accounting &amp; Ledger
+              </h3>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+            <Link
+              to="/gl"
+              className="group flex flex-col justify-between border border-[#C8CDD2] bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#287EAD] hover:shadow-md"
+            >
+              <div>
+                <div className="mb-3 flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#9ECAE8] bg-[#C2E7FF] text-[#001D35]">
+                      <BookOpen className="h-5 w-5" />
+                    </div>
+                    <h4 className="text-base font-bold leading-snug text-[#182332] transition-colors group-hover:text-[#287EAD]">
+                      General Ledger
+                    </h4>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap border border-[#9ECAE8] bg-[#EEF6FC] px-2 py-0.5 text-[11px] font-semibold text-[#0B3B60]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#1a84c7]" />
+                    Core Module
+                  </span>
+                </div>
+                <p className="mb-4 text-xs leading-relaxed text-slate-600">
+                  Manage chart of accounts, journal entries, trial balance, and financial reporting inside the Financial System.
+                </p>
+              </div>
+              <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-3 text-xs">
+                <span className="font-semibold text-[#287EAD] group-hover:underline">
+                  Open General Ledger →
+                </span>
+                <span className="text-[11px] text-slate-400">Built-in</span>
+              </div>
+            </Link>
+          </div>
+        </section>
+
+        {/* ── Connected Service Providers (External Spokes) ────────────── */}
+        <section className="space-y-4 border-t border-[#C8CDD2] pt-5">
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#287EAD]">
+              CONNECTED SERVICE PROVIDERS
+            </span>
+            <h3 className="text-base font-bold text-[#182332]">
+              External Systems
+            </h3>
+          </div>
 
         {/* Filter & Search Toolbar */}
         <div className="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
@@ -515,6 +611,7 @@ export default function LauncherPage() {
             </p>
           </div>
         )}
+        </section>
       </div>
     </Layout>
   );
