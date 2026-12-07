@@ -9,6 +9,7 @@ import {
 } from "../../services/api";
 import { formatBUDate, formatBUNumber, type BUADateFormat, type BUAMonthFormat } from "../../lib/buaFormatting";
 import { extractApiError } from "../../lib/buaValidation";
+import CustomListbox from "../ui/CustomListbox";
 
 export interface GeneralEntriesFormState {
   pivot_currency: 1 | 2 | 3;
@@ -256,87 +257,87 @@ export function GeneralEntriesTab({
         </div>
 
         <div className="grid gap-4 md:grid-cols-2">
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
               Data Access Group Code <span className="font-normal text-slate-400">(Optional)</span>
             </span>
-            <select
+            <CustomListbox
+              ariaLabel="Data Access Group Code"
               disabled={!canAdmin}
               value={form.data_access_group_id}
-              onChange={(e) => onChange({ data_access_group_id: e.target.value })}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-            >
-              <option value="">None (Unrestricted within role)</option>
-              {referenceOptions.data_access_groups.map((dag) => (
-                <option key={dag.id} value={dag.id}>
-                  {dag.code} — {dag.name}
-                </option>
-              ))}
-            </select>
-          </label>
+              onChange={(val) => onChange({ data_access_group_id: val })}
+              options={[
+                { value: "", label: "None (Unrestricted within role)" },
+                ...referenceOptions.data_access_groups.map((dag) => ({
+                  value: dag.id,
+                  label: `${dag.code} — ${dag.name}`,
+                })),
+              ]}
+            />
+          </div>
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
               Primary Budget Ledger <span className="font-normal text-slate-400">(B–K)</span>
             </span>
-            <select
+            <CustomListbox
+              ariaLabel="Primary Budget Ledger"
               disabled={!canAdmin}
               value={form.primary_budget_ledger}
-              onChange={(e) => onChange({ primary_budget_ledger: e.target.value })}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-            >
-              <option value="">Not Assigned</option>
-              {BUDGET_LEDGERS.map((code) => (
-                <option key={code} value={code}>
-                  Ledger {code}
-                </option>
-              ))}
-            </select>
-          </label>
+              onChange={(val) => onChange({ primary_budget_ledger: val })}
+              options={[
+                { value: "", label: "Not Assigned" },
+                ...BUDGET_LEDGERS.map((code) => ({
+                  value: code,
+                  label: `Ledger ${code}`,
+                })),
+              ]}
+            />
+          </div>
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
               Purchase Commitment Ledger <span className="font-normal text-slate-400">(≠ Primary)</span>
             </span>
-            <select
+            <CustomListbox
+              ariaLabel="Purchase Commitment Ledger"
               disabled={!canAdmin}
               value={form.purchase_commitment_ledger}
-              onChange={(e) => onChange({ purchase_commitment_ledger: e.target.value })}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-            >
-              <option value="">Not Assigned</option>
-              {BUDGET_LEDGERS.map((code) => (
-                <option key={code} value={code}>
-                  Ledger {code}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => onChange({ purchase_commitment_ledger: val })}
+              options={[
+                { value: "", label: "Not Assigned" },
+                ...BUDGET_LEDGERS.map((code) => ({
+                  value: code,
+                  label: `Ledger ${code}`,
+                })),
+              ]}
+            />
             {errors.purchase_commitment_ledger && (
               <span className="mt-1 block text-xs text-red-600">{errors.purchase_commitment_ledger}</span>
             )}
-          </label>
+          </div>
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
               Expected Revenue Ledger <span className="font-normal text-slate-400">(≠ Primary)</span>
             </span>
-            <select
+            <CustomListbox
+              ariaLabel="Expected Revenue Ledger"
               disabled={!canAdmin}
               value={form.expected_revenue_ledger}
-              onChange={(e) => onChange({ expected_revenue_ledger: e.target.value })}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-            >
-              <option value="">Not Assigned</option>
-              {BUDGET_LEDGERS.map((code) => (
-                <option key={code} value={code}>
-                  Ledger {code}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => onChange({ expected_revenue_ledger: val })}
+              options={[
+                { value: "", label: "Not Assigned" },
+                ...BUDGET_LEDGERS.map((code) => ({
+                  value: code,
+                  label: `Ledger ${code}`,
+                })),
+              ]}
+            />
             {errors.expected_revenue_ledger && (
               <span className="mt-1 block text-xs text-red-600">{errors.expected_revenue_ledger}</span>
             )}
-          </label>
+          </div>
         </div>
 
         {/* Financial Calendar & Maximum Periods */}
@@ -357,23 +358,23 @@ export function GeneralEntriesTab({
                 </button>
               )}
             </div>
-            <select
+            <CustomListbox
+              ariaLabel="Active Financial Calendar"
               disabled={!canAdmin}
               value={form.financial_calendar_id}
-              onChange={(e) => onChange({ financial_calendar_id: e.target.value })}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-            >
-              <option value="">No linked Financial Calendar (use manual Max Periods)</option>
-              {referenceOptions.financial_calendars.map((cal) => (
-                <option key={cal.id} value={cal.id}>
-                  {cal.code} — {cal.name} ({cal.period_count} periods)
-                </option>
-              ))}
-            </select>
+              onChange={(val) => onChange({ financial_calendar_id: val })}
+              options={[
+                { value: "", label: "No linked Financial Calendar (use manual Max Periods)" },
+                ...referenceOptions.financial_calendars.map((cal) => ({
+                  value: cal.id,
+                  label: `${cal.code} — ${cal.name} (${cal.period_count} periods)`,
+                })),
+              ]}
+            />
 
             {showCalForm && (
-              <div className="mt-2 space-y-2 border border-[#9ECAE8] bg-[#EEF6FC] p-3 text-xs">
-                <div className="flex items-center gap-1.5 font-semibold text-[#0B3B60]">
+              <div className="mt-2 space-y-2 border border-[#C8CDD2] bg-[#F6F8FC] p-3 text-xs">
+                <div className="flex items-center gap-1.5 font-semibold text-[#287EAD]">
                   <Calendar className="h-3.5 w-3.5" />
                   Create Domain Financial Calendar
                 </div>
@@ -420,7 +421,7 @@ export function GeneralEntriesTab({
                     type="button"
                     disabled={calSaving || !calCode.trim() || !calName.trim()}
                     onClick={() => void handleCreateCalendar()}
-                    className="bg-[#287EAD] px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                    className="bg-[#287EAD] px-3 py-1 text-xs font-semibold text-white hover:bg-[#1f6a92] disabled:opacity-50"
                   >
                     {calSaving ? "Saving..." : "Create"}
                   </button>
@@ -552,23 +553,21 @@ export function GeneralEntriesTab({
                 Thousand Separator *
               </span>
               <div className="flex gap-2">
-                <select
+                <CustomListbox
+                  ariaLabel="Thousand Separator"
+                  className="flex-1"
                   disabled={!canAdmin}
                   value={isPresetThousand ? form.thousand_separator : "__CUSTOM__"}
-                  onChange={(e) => {
-                    if (e.target.value !== "__CUSTOM__") {
-                      onChange({ thousand_separator: e.target.value });
+                  onChange={(val) => {
+                    if (val !== "__CUSTOM__") {
+                      onChange({ thousand_separator: val });
                     }
                   }}
-                  className="flex-1 border border-[#C8CDD2] bg-white px-2.5 py-2 text-xs outline-none focus:border-[#287EAD]"
-                >
-                  {THOUSAND_PRESETS.map((p) => (
-                    <option key={p.label} value={p.value}>
-                      {p.label}
-                    </option>
-                  ))}
-                  {!isPresetThousand && <option value="__CUSTOM__">Custom</option>}
-                </select>
+                  options={[
+                    ...THOUSAND_PRESETS.map((p) => ({ value: p.value, label: p.label })),
+                    ...(!isPresetThousand ? [{ value: "__CUSTOM__", label: "Custom" }] : []),
+                  ]}
+                />
                 <input
                   maxLength={1}
                   disabled={!canAdmin}
@@ -624,37 +623,39 @@ export function GeneralEntriesTab({
             <h3 className="text-sm font-bold text-[#182332]">Date Details</h3>
           </div>
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
               Date Format *
             </span>
-            <select
+            <CustomListbox
+              ariaLabel="Date Format"
               disabled={!canAdmin}
               value={form.date_format}
-              onChange={(e) => onChange({ date_format: e.target.value as BUADateFormat })}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
-            >
-              <option value="EUROPEAN">European (DD/MM/YYYY)</option>
-              <option value="AMERICAN">American (MM/DD/YYYY)</option>
-              <option value="ORIENTAL">Oriental (YYYY/MM/DD)</option>
-            </select>
-          </label>
+              onChange={(val) => onChange({ date_format: val as BUADateFormat })}
+              options={[
+                { value: "EUROPEAN", label: "European (DD/MM/YYYY)" },
+                { value: "AMERICAN", label: "American (MM/DD/YYYY)" },
+                { value: "ORIENTAL", label: "Oriental (YYYY/MM/DD)" },
+              ]}
+            />
+          </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs">
+            <div className="block text-xs">
               <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
                 Month Format *
               </span>
-              <select
+              <CustomListbox
+                ariaLabel="Month Format"
                 disabled={!canAdmin}
                 value={form.month_format}
-                onChange={(e) => onChange({ month_format: e.target.value as BUAMonthFormat })}
-                className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
-              >
-                <option value="NUMERICAL">Numerical (03)</option>
-                <option value="ALPHABETICAL">Alphabetical (Mar)</option>
-              </select>
-            </label>
+                onChange={(val) => onChange({ month_format: val as BUAMonthFormat })}
+                options={[
+                  { value: "NUMERICAL", label: "Numerical (03)" },
+                  { value: "ALPHABETICAL", label: "Alphabetical (Mar)" },
+                ]}
+              />
+            </div>
 
             <label className="block text-xs">
               <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
@@ -694,28 +695,28 @@ export function GeneralEntriesTab({
           </div>
 
           {archiveFromCode ? (
-            <div className="border border-[#9ECAE8] bg-[#EEF6FC] p-3 text-xs text-[#0B3B60]">
+            <p className="text-xs text-[#0B3B60]">
               This business unit is the designated Archive target originating from Live Business Unit{" "}
               <strong>{archiveFromCode}</strong>.
-            </div>
+            </p>
           ) : (
-            <label className="block text-xs">
+            <div className="block text-xs">
               <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
                 Archive To Business Unit <span className="font-normal text-slate-400">(Optional)</span>
               </span>
-              <select
+              <CustomListbox
+                ariaLabel="Archive To Business Unit"
                 disabled={!canAdmin || !bu.is_live_environment || dataArchived}
                 value={form.archive_to_bu_id}
-                onChange={(e) => onChange({ archive_to_bu_id: e.target.value })}
-                className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-              >
-                <option value="">None</option>
-                {referenceOptions.archive_candidates.map((cand) => (
-                  <option key={cand.id} value={cand.id}>
-                    {cand.code} — {cand.name} ({cand.group_name})
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => onChange({ archive_to_bu_id: val })}
+                options={[
+                  { value: "", label: "None" },
+                  ...referenceOptions.archive_candidates.map((cand) => ({
+                    value: cand.id,
+                    label: `${cand.code} — ${cand.name} (${cand.group_name})`,
+                  })),
+                ]}
+              />
               {!bu.is_live_environment && (
                 <span className="mt-1 block text-[11px] text-slate-500">
                   Only Live business units may define an outgoing Archive destination.
@@ -726,7 +727,7 @@ export function GeneralEntriesTab({
                   Archiving has been executed; the Archive From/To link is immutable.
                 </span>
               )}
-            </label>
+            </div>
           )}
 
           <div className="flex items-center justify-between border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
@@ -736,10 +737,8 @@ export function GeneralEntriesTab({
             </span>
             <span
               className={clsx(
-                "border px-2 py-0.5 text-[11px] font-semibold",
-                dataArchived
-                  ? "border-amber-200 bg-amber-50 text-amber-800"
-                  : "border-slate-200 bg-white text-slate-600",
+                "text-[11px] font-semibold",
+                dataArchived ? "text-amber-800" : "text-slate-600",
               )}
             >
               {dataArchived ? "Yes (Archived)" : "No"}
@@ -780,22 +779,22 @@ export function GeneralEntriesTab({
               </label>
 
               {paymentWarnings.map((w, idx) => (
-                <div
+                <p
                   key={idx}
-                  className="flex items-start gap-2 border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900"
+                  className="flex items-start gap-2 text-[11px] text-amber-800"
                 >
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
                   <span>{w}</span>
-                </div>
+                </p>
               ))}
 
-              <div className="flex items-start gap-2 border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-600">
+              <p className="flex items-start gap-2 text-[11px] text-slate-600">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#287EAD]" />
                 <span>
                   Application service account requires <strong>Read &amp; Write</strong> permissions on the target
                   shared directory across all application server nodes.
                 </span>
-              </div>
+              </p>
             </>
           )}
         </section>

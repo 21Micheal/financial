@@ -81,9 +81,9 @@ export function GroupFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]">
       <div className="w-full max-w-lg border border-[#C8CDD2] bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-[#C8CDD2] bg-[#F6F7F8] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-[#C8CDD2] bg-[#F6F8FC] px-5 py-3.5">
           <div>
             <span className="block text-[10px] font-bold uppercase tracking-wider text-[#287EAD]">
               {domainName}
@@ -92,7 +92,11 @@ export function GroupFormModal({
               {isEdit ? `Amend Group — ${group?.code}` : "Create Business Unit Group"}
             </h3>
           </div>
-          <button type="button" onClick={onClose} className="text-slate-500 hover:text-slate-800">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 text-slate-500 hover:bg-white hover:text-slate-800"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -155,7 +159,7 @@ export function GroupFormModal({
               <label
                 key={opt.value}
                 className={clsx(
-                  "flex cursor-pointer items-start gap-2.5 border p-2.5 text-xs",
+                  "flex cursor-pointer items-start gap-2.5 border p-2.5 text-xs transition-colors",
                   groupType === opt.value
                     ? "border-[#287EAD] bg-[#EEF6FC]"
                     : "border-[#C8CDD2] bg-white hover:bg-slate-50",

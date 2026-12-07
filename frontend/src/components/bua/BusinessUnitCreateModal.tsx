@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import { buaAPI, type BUABusinessUnitDetail, type BUAGroupNode } from "../../services/api";
 import { extractApiError, normalizeBUCode, validateBUCode } from "../../lib/buaValidation";
+import CustomListbox from "../ui/CustomListbox";
 
 interface BusinessUnitCreateModalProps {
   groups: BUAGroupNode[];
@@ -69,25 +70,29 @@ export function BusinessUnitCreateModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]">
       <div className="w-full max-w-lg border border-[#C8CDD2] bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-[#C8CDD2] bg-[#F6F7F8] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-[#C8CDD2] bg-[#F6F8FC] px-5 py-3.5">
           <div>
             <span className="block text-[10px] font-bold uppercase tracking-wider text-[#287EAD]">
               INITIAL CREATION → BUSINESS UNIT SETUP
             </span>
             <h3 className="text-base font-bold text-[#182332]">Create Business Unit</h3>
           </div>
-          <button type="button" onClick={onClose} className="text-slate-500 hover:text-slate-800">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 text-slate-500 hover:bg-white hover:text-slate-800"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
-          <div className="border border-[#9ECAE8] bg-[#EEF6FC] px-3 py-2 text-xs text-[#0B3B60]">
+          <p className="text-xs text-[#0B3B60]">
             New business units start in <strong>Draft</strong> setup readiness and{" "}
             <strong>Offline</strong> connection status, then proceed to Business Unit Setup.
-          </div>
+          </p>
 
           {error && (
             <div className="flex items-start gap-2 border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
@@ -96,27 +101,25 @@ export function BusinessUnitCreateModal({
             </div>
           )}
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
               Business Unit Group *
             </span>
-            <select
-              required
+            <CustomListbox
+              ariaLabel="Business Unit Group"
               value={groupId}
-              onChange={(e) => setGroupId(e.target.value)}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
-            >
-              {groups.map((g) => {
+              onChange={setGroupId}
+              placeholder="Select a group..."
+              options={groups.map((g) => {
                 const full = g.business_unit_count >= g.max_business_units;
-                return (
-                  <option key={g.id} value={g.id} disabled={full}>
-                    {g.name} ({g.group_type_display}) — {g.business_unit_count}/{g.max_business_units}
-                    {full ? " [FULL]" : ""}
-                  </option>
-                );
+                return {
+                  value: g.id,
+                  disabled: full,
+                  label: `${g.name} (${g.group_type_display}) — ${g.business_unit_count}/${g.max_business_units}${full ? " [FULL]" : ""}`,
+                };
               })}
-            </select>
-          </label>
+            />
+          </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-xs">

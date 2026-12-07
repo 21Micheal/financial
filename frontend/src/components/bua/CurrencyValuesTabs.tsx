@@ -9,6 +9,7 @@ import {
   type BUAValue3Config,
 } from "../../services/api";
 import { extractApiError } from "../../lib/buaValidation";
+import CustomListbox from "../ui/CustomListbox";
 
 interface BalancingSectionProps {
   title: string;
@@ -101,33 +102,35 @@ function BalancingConfigSection({
       </div>
 
       {showAcctForm && (
-        <div className="space-y-2 border border-[#9ECAE8] bg-[#EEF6FC] p-3 text-xs">
-          <span className="block font-semibold text-[#0B3B60]">Register Reference Account</span>
+        <div className="space-y-2 border border-[#C8CDD2] bg-[#F6F8FC] p-3 text-xs">
+          <span className="block font-semibold text-[#287EAD]">Register Reference Account</span>
           {acctErr && <p className="text-red-600">{acctErr}</p>}
           <div className="grid gap-2 sm:grid-cols-3">
             <input
               placeholder="Account Code (e.g. 9900)"
               value={acctCode}
               onChange={(e) => setAcctCode(e.target.value.toUpperCase())}
-              className="border border-[#C8CDD2] bg-white px-2 py-1 font-mono text-xs"
+              className="border border-[#C8CDD2] bg-white px-2 py-1.5 font-mono text-xs outline-none focus:border-[#287EAD]"
             />
             <input
               placeholder="Account Name"
               value={acctName}
               onChange={(e) => setAcctName(e.target.value)}
-              className="border border-[#C8CDD2] bg-white px-2 py-1 text-xs"
+              className="border border-[#C8CDD2] bg-white px-2 py-1.5 text-xs outline-none focus:border-[#287EAD]"
             />
-            <select
+            <CustomListbox
+              ariaLabel="Account Type"
               value={acctType}
-              onChange={(e) => setAcctType(e.target.value as BUAAccountReference["account_type"])}
-              className="border border-[#C8CDD2] bg-white px-2 py-1 text-xs"
-            >
-              <option value="EXPENSE">Expense (Rounding)</option>
-              <option value="REVENUE">Revenue</option>
-              <option value="ASSET">Asset</option>
-              <option value="LIABILITY">Liability</option>
-              <option value="MEMO">Memo (Disallowed for balancing)</option>
-            </select>
+              onChange={(val) => setAcctType(val as BUAAccountReference["account_type"])}
+              buttonClassName="py-1.5 text-xs"
+              options={[
+                { value: "EXPENSE", label: "Expense (Rounding)" },
+                { value: "REVENUE", label: "Revenue" },
+                { value: "ASSET", label: "Asset" },
+                { value: "LIABILITY", label: "Liability" },
+                { value: "MEMO", label: "Memo (Disallowed for balancing)" },
+              ]}
+            />
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setShowAcctForm(false)} className="border border-[#C8CDD2] bg-white px-2.5 py-1">
@@ -137,7 +140,7 @@ function BalancingConfigSection({
               type="button"
               disabled={!acctCode.trim() || !acctName.trim()}
               onClick={() => void handleCreateAccount()}
-              className="bg-[#287EAD] px-3 py-1 font-semibold text-white disabled:opacity-50"
+              className="bg-[#287EAD] px-3 py-1 font-semibold text-white hover:bg-[#1f6a92] disabled:opacity-50"
             >
               Save Account
             </button>
@@ -182,45 +185,45 @@ function BalancingConfigSection({
             </label>
           )}
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
               Credit Balancing Account {requiresAccounts ? "*" : ""}
             </span>
-            <select
+            <CustomListbox
+              ariaLabel="Credit Balancing Account"
               disabled={!canAdmin}
               value={creditAccount}
-              onChange={(e) => onChangeCredit(e.target.value)}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
-            >
-              <option value="">Select non-Memo account...</option>
-              {nonMemoAccounts.map((a) => (
-                <option key={a.id} value={a.account_code}>
-                  {a.account_code} — {a.name}
-                </option>
-              ))}
-            </select>
+              onChange={onChangeCredit}
+              options={[
+                { value: "", label: "Select non-Memo account..." },
+                ...nonMemoAccounts.map((a) => ({
+                  value: a.account_code,
+                  label: `${a.account_code} — ${a.name}`,
+                })),
+              ]}
+            />
             {errors.credit && <span className="mt-1 block text-xs text-red-600">{errors.credit}</span>}
-          </label>
+          </div>
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
               Debit / Net Balancing Account {requiresAccounts ? "*" : ""}
             </span>
-            <select
+            <CustomListbox
+              ariaLabel="Debit / Net Balancing Account"
               disabled={!canAdmin}
               value={debitAccount}
-              onChange={(e) => onChangeDebit(e.target.value)}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
-            >
-              <option value="">Select non-Memo account...</option>
-              {nonMemoAccounts.map((a) => (
-                <option key={a.id} value={a.account_code}>
-                  {a.account_code} — {a.name}
-                </option>
-              ))}
-            </select>
+              onChange={onChangeDebit}
+              options={[
+                { value: "", label: "Select non-Memo account..." },
+                ...nonMemoAccounts.map((a) => ({
+                  value: a.account_code,
+                  label: `${a.account_code} — ${a.name}`,
+                })),
+              ]}
+            />
             {errors.debit && <span className="mt-1 block text-xs text-red-600">{errors.debit}</span>}
-          </label>
+          </div>
         </div>
       )}
     </section>
@@ -271,7 +274,7 @@ function CurrencyQuickAdd({ organizationId, onCurrencyCreated }: CurrencyQuickAd
   }
 
   return (
-    <div className="mt-2 space-y-2 border border-[#9ECAE8] bg-[#EEF6FC] p-3 text-xs">
+    <div className="mt-2 space-y-2 border border-[#C8CDD2] bg-[#F6F8FC] p-3 text-xs">
       {err && <p className="text-red-600">{err}</p>}
       <div className="grid gap-2 sm:grid-cols-3">
         <input
@@ -279,23 +282,24 @@ function CurrencyQuickAdd({ organizationId, onCurrencyCreated }: CurrencyQuickAd
           placeholder="ISO (e.g. USD)"
           value={code}
           onChange={(e) => setCode(e.target.value.toUpperCase())}
-          className="border border-[#C8CDD2] bg-white px-2 py-1 font-mono uppercase"
+          className="border border-[#C8CDD2] bg-white px-2 py-1.5 font-mono uppercase outline-none focus:border-[#287EAD]"
         />
         <input
           placeholder="Currency Name"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="border border-[#C8CDD2] bg-white px-2 py-1"
+          className="border border-[#C8CDD2] bg-white px-2 py-1.5 outline-none focus:border-[#287EAD]"
         />
-        <select
-          value={dp}
-          onChange={(e) => setDp(Number(e.target.value))}
-          className="border border-[#C8CDD2] bg-white px-2 py-1"
-        >
-          {[0, 1, 2, 3].map((n) => (
-            <option key={n} value={n}>{n} decimals</option>
-          ))}
-        </select>
+        <CustomListbox
+          ariaLabel="Currency Decimal Places"
+          value={String(dp)}
+          onChange={(val) => setDp(Number(val))}
+          buttonClassName="py-1.5 text-xs"
+          options={[0, 1, 2, 3].map((n) => ({
+            value: String(n),
+            label: `${n} decimals`,
+          }))}
+        />
       </div>
       <div className="flex justify-end gap-2">
         <button type="button" onClick={() => setOpen(false)} className="border border-[#C8CDD2] bg-white px-2 py-1">
@@ -305,7 +309,7 @@ function CurrencyQuickAdd({ organizationId, onCurrencyCreated }: CurrencyQuickAd
           type="button"
           disabled={code.trim().length !== 3 || !name.trim()}
           onClick={() => void handleSave()}
-          className="bg-[#287EAD] px-3 py-1 font-semibold text-white disabled:opacity-50"
+          className="bg-[#287EAD] px-3 py-1 font-semibold text-white hover:bg-[#1f6a92] disabled:opacity-50"
         >
           Save Currency
         </button>
@@ -418,51 +422,52 @@ export function Value1Tab({
             />
           </label>
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Base Currency Code *</span>
-            <select
+            <CustomListbox
+              ariaLabel="Base Currency Code"
               disabled={!canAdmin}
               value={form.v1_currency_code}
-              onChange={(e) => onChange({ v1_currency_code: e.target.value })}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 font-mono text-sm outline-none focus:border-[#287EAD]"
-            >
-              <option value="">Select fixed Base Currency...</option>
-              {currencies.map((c) => (
-                <option key={c.id} value={c.code}>
-                  {c.code} — {c.name} ({c.decimal_places} dp)
-                </option>
-              ))}
-            </select>
+              onChange={(val) => onChange({ v1_currency_code: val })}
+              options={[
+                { value: "", label: "Select fixed Base Currency..." },
+                ...currencies.map((c) => ({
+                  value: c.code,
+                  label: `${c.code} — ${c.name} (${c.decimal_places} dp)`,
+                })),
+              ]}
+            />
             {errors.v1_currency_code && <span className="mt-1 block text-xs text-red-600">{errors.v1_currency_code}</span>}
-          </label>
+          </div>
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Base Currency Post Rule *</span>
-            <select
+            <CustomListbox
+              ariaLabel="Base Currency Post Rule"
               disabled={!canAdmin}
               value={form.v1_post_rule}
-              onChange={(e) => onChange({ v1_post_rule: e.target.value as BUAValue1Config["v1_post_rule"] })}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
-            >
-              <option value="MUST_ENTER">Must Be Entered</option>
-              <option value="CALCULATED_IF_NOT_ENTERED">Calculated If Not Entered</option>
-            </select>
-          </label>
+              onChange={(val) => onChange({ v1_post_rule: val as BUAValue1Config["v1_post_rule"] })}
+              options={[
+                { value: "MUST_ENTER", label: "Must Be Entered" },
+                { value: "CALCULATED_IF_NOT_ENTERED", label: "Calculated If Not Entered" },
+              ]}
+            />
+          </div>
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Base Currency Amount Decimal Places *</span>
-            <select
+            <CustomListbox
+              ariaLabel="Base Currency Amount Decimal Places"
               disabled={!canAdmin}
-              value={form.v1_decimal_places}
-              onChange={(e) => onChange({ v1_decimal_places: Number(e.target.value) })}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
-            >
-              {[0, 1, 2, 3].map((dp) => (
-                <option key={dp} value={dp}>{dp} decimal places</option>
-              ))}
-            </select>
+              value={String(form.v1_decimal_places)}
+              onChange={(val) => onChange({ v1_decimal_places: Number(val) })}
+              options={[0, 1, 2, 3].map((dp) => ({
+                value: String(dp),
+                label: `${dp} decimal places`,
+              }))}
+            />
             {errors.v1_decimal_places && <span className="mt-1 block text-xs text-red-600">{errors.v1_decimal_places}</span>}
-          </label>
+          </div>
         </div>
       </section>
 
@@ -533,25 +538,26 @@ export function Value2Tab({
             />
           </label>
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Other Currency Post Rule *</span>
-            <select
+            <CustomListbox
+              ariaLabel="Other Currency Post Rule"
               disabled={!canAdmin}
               value={form.v2_post_rule}
-              onChange={(e) => {
-                const nextRule = e.target.value as BUAValue2Config["v2_post_rule"];
+              onChange={(val) => {
+                const nextRule = val as BUAValue2Config["v2_post_rule"];
                 onChange({
                   v2_post_rule: nextRule,
                   ...(nextRule === "UNDEFINED" ? { v2_balancing_mode: "NONE" } : {}),
                 });
               }}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
-            >
-              <option value="UNDEFINED">Undefined (No Value 2 permitted)</option>
-              <option value="ONLY_IF_ENTERED">Only Present If Entered</option>
-              <option value="CALCULATED_IF_NOT_ENTERED">Calculated If Not Entered</option>
-            </select>
-          </label>
+              options={[
+                { value: "UNDEFINED", label: "Undefined (No Value 2 permitted)" },
+                { value: "ONLY_IF_ENTERED", label: "Only Present If Entered" },
+                { value: "CALCULATED_IF_NOT_ENTERED", label: "Calculated If Not Entered" },
+              ]}
+            />
+          </div>
         </div>
       </section>
 
@@ -619,34 +625,35 @@ export function Value3Tab({
         </div>
 
         {form.v3_value_type === "REPORTING" && pivotCurrency === 3 && (
-          <div className="flex items-start gap-2 border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
+          <p className="flex items-start gap-2 text-xs text-red-700">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>Reporting Currency cannot be selected as the Pivot Currency in General Entries.</span>
-          </div>
+          </p>
         )}
 
         <div className="grid gap-4 md:grid-cols-2">
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Value Type *</span>
-            <select
+            <CustomListbox
+              ariaLabel="Value Type"
               disabled={!canAdmin}
               value={form.v3_value_type}
-              onChange={(e) => {
-                const nextType = e.target.value as BUAValue3Config["v3_value_type"];
+              onChange={(val) => {
+                const nextType = val as BUAValue3Config["v3_value_type"];
                 onChange({
                   v3_value_type: nextType,
                   v3_post_rule: nextType === "NOT_DEFINED" ? "UNDEFINED" : "ALWAYS_CALCULATED",
                   ...(nextType !== "SECOND_BASE" ? { v3_balancing_mode: "NONE" } : {}),
                 });
               }}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
-            >
-              <option value="NOT_DEFINED">Not Defined</option>
-              <option value="SECOND_BASE">Second Base Currency (Parallel Base)</option>
-              <option value="REPORTING">Reporting Currency</option>
-            </select>
+              options={[
+                { value: "NOT_DEFINED", label: "Not Defined" },
+                { value: "SECOND_BASE", label: "Second Base Currency (Parallel Base)" },
+                { value: "REPORTING", label: "Reporting Currency" },
+              ]}
+            />
             {errors.v3_value_type && <span className="mt-1 block text-xs text-red-600">{errors.v3_value_type}</span>}
-          </label>
+          </div>
 
           <label className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Value 3 Currency Name</span>
@@ -658,52 +665,53 @@ export function Value3Tab({
             />
           </label>
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Value 3 Currency Code</span>
-            <select
+            <CustomListbox
+              ariaLabel="Value 3 Currency Code"
               disabled={!canAdmin || form.v3_value_type === "NOT_DEFINED"}
               value={form.v3_currency_code}
-              onChange={(e) => onChange({ v3_currency_code: e.target.value })}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 font-mono text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-            >
-              <option value="">Select fixed Value 3 currency...</option>
-              {currencies.map((c) => (
-                <option key={c.id} value={c.code}>
-                  {c.code} — {c.name} ({c.decimal_places} dp)
-                </option>
-              ))}
-            </select>
+              onChange={(val) => onChange({ v3_currency_code: val })}
+              options={[
+                { value: "", label: "Select fixed Value 3 currency..." },
+                ...currencies.map((c) => ({
+                  value: c.code,
+                  label: `${c.code} — ${c.name} (${c.decimal_places} dp)`,
+                })),
+              ]}
+            />
             {errors.v3_currency_code && <span className="mt-1 block text-xs text-red-600">{errors.v3_currency_code}</span>}
-          </label>
+          </div>
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Value 3 Post Rule</span>
-            <select
+            <CustomListbox
+              ariaLabel="Value 3 Post Rule"
               disabled={!canAdmin || form.v3_value_type === "NOT_DEFINED"}
               value={form.v3_post_rule}
-              onChange={(e) => onChange({ v3_post_rule: e.target.value as BUAValue3Config["v3_post_rule"] })}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-            >
-              <option value="UNDEFINED">Undefined</option>
-              <option value="ALWAYS_CALCULATED">Always Calculated</option>
-            </select>
+              onChange={(val) => onChange({ v3_post_rule: val as BUAValue3Config["v3_post_rule"] })}
+              options={[
+                { value: "UNDEFINED", label: "Undefined" },
+                { value: "ALWAYS_CALCULATED", label: "Always Calculated" },
+              ]}
+            />
             {errors.v3_post_rule && <span className="mt-1 block text-xs text-red-600">{errors.v3_post_rule}</span>}
-          </label>
+          </div>
 
-          <label className="block text-xs">
+          <div className="block text-xs">
             <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Value 3 Amount Decimal Places</span>
-            <select
+            <CustomListbox
+              ariaLabel="Value 3 Amount Decimal Places"
               disabled={!canAdmin || form.v3_value_type === "NOT_DEFINED"}
-              value={form.v3_decimal_places}
-              onChange={(e) => onChange({ v3_decimal_places: Number(e.target.value) })}
-              className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-            >
-              {[0, 1, 2, 3].map((dp) => (
-                <option key={dp} value={dp}>{dp} decimal places</option>
-              ))}
-            </select>
+              value={String(form.v3_decimal_places)}
+              onChange={(val) => onChange({ v3_decimal_places: Number(val) })}
+              options={[0, 1, 2, 3].map((dp) => ({
+                value: String(dp),
+                label: `${dp} decimal places`,
+              }))}
+            />
             {errors.v3_decimal_places && <span className="mt-1 block text-xs text-red-600">{errors.v3_decimal_places}</span>}
-          </label>
+          </div>
         </div>
       </section>
 

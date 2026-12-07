@@ -18,6 +18,11 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: #287EAD;
+}
+
 * {
   margin: 0;
   padding: 0;

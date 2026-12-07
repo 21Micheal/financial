@@ -1,15 +1,17 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-interface Option {
+export interface ListboxOption {
   value: string;
   label: React.ReactNode;
+  disabled?: boolean;
 }
 
 interface Props {
   value: string;
   onChange: (value: string) => void;
-  options: Option[];
+  options: ListboxOption[];
+  placeholder?: string;
   className?: string;
   buttonClassName?: string;
   listClassName?: string;
@@ -22,6 +24,7 @@ export default function CustomListbox({
   value,
   onChange,
   options,
+  placeholder = "Select...",
   className = "",
   buttonClassName = "",
   listClassName = "",
@@ -61,7 +64,6 @@ export default function CustomListbox({
     if (!open) setActiveIndex(null);
   }, [open]);
 
-  // Calculate viewport-aware positioning for the portaled popover.
   useLayoutEffect(() => {
     if (!open || !buttonRef.current) return;
 
@@ -77,7 +79,7 @@ export default function CustomListbox({
       const maxDropdownWidth = Math.min(480, Math.max(160, viewportWidth - padding * 2));
       const width = Math.min(
         maxDropdownWidth,
-        Math.max(Math.ceil(buttonRect.width), Math.min(preferredWidth, maxDropdownWidth))
+        Math.max(Math.ceil(buttonRect.width), Math.min(preferredWidth, maxDropdownWidth)),
       );
 
       let left = buttonRect.left;
@@ -106,7 +108,7 @@ export default function CustomListbox({
     updatePosition();
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
-    
+
     return () => {
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
@@ -114,15 +116,23 @@ export default function CustomListbox({
   }, [open]);
 
   useEffect(() => {
-    // keep activeIndex synced to current value when opening
     if (open) {
-      const idx = options.findIndex((o) => o.value === value);
+      const idx = options.findIndex((o) => o.value === value && !o.disabled);
       setActiveIndex(idx >= 0 ? idx : null);
     }
   }, [open, options, value]);
 
-  // refs for options to allow scrolling the active item into view
   const optionRefs = useRef<Array<HTMLLIElement | null>>([]);
+
+  function nextEnabledIndex(start: number, delta: 1 | -1): number | null {
+    if (options.length === 0) return null;
+    let idx = start;
+    for (let step = 0; step < options.length; step++) {
+      if (!options[idx]?.disabled) return idx;
+      idx = (idx + delta + options.length) % options.length;
+    }
+    return null;
+  }
 
   function onKeyDown(e: React.KeyboardEvent) {
     if (disabled) return;
@@ -130,21 +140,21 @@ export default function CustomListbox({
       e.preventDefault();
       setOpen(true);
       setActiveIndex((current) => {
-        const next = current == null ? 0 : Math.min(options.length - 1, current + 1);
-        return next;
+        const start = current == null ? 0 : Math.min(options.length - 1, current + 1);
+        return nextEnabledIndex(start, 1);
       });
       return;
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setOpen(true);
       setActiveIndex((current) => {
-        const next = current == null ? options.length - 1 : Math.max(0, current - 1);
-        return next;
+        const start = current == null ? options.length - 1 : Math.max(0, current - 1);
+        return nextEnabledIndex(start, -1);
       });
       return;
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      if (open && activeIndex != null) {
+      if (open && activeIndex != null && !options[activeIndex]?.disabled) {
         onChange(options[activeIndex].value);
         setOpen(false);
         buttonRef.current?.focus();
@@ -159,12 +169,13 @@ export default function CustomListbox({
     }
   }
 
-  // keep active option scrolled into view
   useEffect(() => {
     if (activeIndex != null && optionRefs.current[activeIndex]) {
       optionRefs.current[activeIndex]?.scrollIntoView({ block: "nearest" });
     }
   }, [activeIndex]);
+
+  const selectedOption = options.find((o) => o.value === value);
 
   return (
     <div ref={rootRef} className={`relative inline-block max-w-full ${className}`}>
@@ -178,12 +189,20 @@ export default function CustomListbox({
         disabled={disabled}
         onClick={() => !disabled && setOpen((v) => !v)}
         onKeyDown={onKeyDown}
-        className={`flex w-full min-w-0 items-center justify-between gap-2 text-left ${buttonClassName} ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c71f37]`}
+        className={`flex w-full min-w-0 items-center justify-between gap-2 border border-[#C8CDD2] bg-white px-3 py-2 text-left text-xs text-[#1F1F1F] transition-colors hover:border-[#94A3B8] ${buttonClassName} ${disabled ? "cursor-not-allowed bg-[#F6F8FC] text-[#5F6368] opacity-70" : "cursor-pointer"} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#287EAD]`}
       >
         <span className="min-w-0 truncate">
-          {options.find((o) => o.value === value)?.label ?? options[0]?.label}
+          {selectedOption ? selectedOption.label : <span className="text-[#5F6368]">{placeholder}</span>}
         </span>
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" className="shrink-0 opacity-60" aria-hidden="true">
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          className="shrink-0 text-[#5F6368]"
+          aria-hidden="true"
+        >
           <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
@@ -196,33 +215,47 @@ export default function CustomListbox({
             role="listbox"
             tabIndex={-1}
             aria-label={ariaLabel}
-            className={`fixed z-50 overflow-x-hidden overflow-y-auto rounded border border-[#b5c2d1] bg-white py-1 shadow-lg ${listClassName}`}
+            className={`fixed z-[70] overflow-x-hidden overflow-y-auto border border-[#C8CDD2] bg-white py-1 shadow-lg ${listClassName}`}
             onKeyDown={onKeyDown}
             style={popoverStyle}
           >
-          {options.map((opt, idx) => {
-            const selected = opt.value === value;
-            const active = idx === activeIndex;
-            return (
-              <li
-                ref={(el) => (optionRefs.current[idx] = el)}
-                key={String(opt.value) + idx}
-                role="option"
-                aria-selected={selected}
-                onClick={() => {
-                  onChange(opt.value);
-                  setOpen(false);
-                  buttonRef.current?.focus();
-                }}
-                onMouseEnter={() => setActiveIndex(idx)}
-                className={`cursor-pointer px-3 py-2 text-sm leading-snug text-[#202d3f] ${optionClassName} ${selected ? "bg-[#c71f37] text-white" : active ? "bg-[#fef2f3] text-[#131c26]" : ""}`}
-              >
-                <span className="block break-words">{opt.label}</span>
-              </li>
-            );
-          })}
+            {options.length === 0 ? (
+              <li className="px-3 py-2 text-xs text-[#5F6368]">No options available</li>
+            ) : (
+              options.map((opt, idx) => {
+                const selected = opt.value === value;
+                const active = idx === activeIndex;
+                return (
+                  <li
+                    ref={(el) => (optionRefs.current[idx] = el)}
+                    key={String(opt.value) + idx}
+                    role="option"
+                    aria-selected={selected}
+                    aria-disabled={opt.disabled}
+                    onClick={() => {
+                      if (opt.disabled) return;
+                      onChange(opt.value);
+                      setOpen(false);
+                      buttonRef.current?.focus();
+                    }}
+                    onMouseEnter={() => !opt.disabled && setActiveIndex(idx)}
+                    className={`px-3 py-2 text-xs leading-snug transition-colors ${optionClassName} ${
+                      opt.disabled
+                        ? "cursor-not-allowed text-[#9AA0A6] opacity-60"
+                        : selected
+                        ? "cursor-pointer bg-[#EEF6FC] font-semibold text-[#287EAD]"
+                        : active
+                        ? "cursor-pointer bg-[#F6F8FC] text-[#1F1F1F]"
+                        : "cursor-pointer text-[#1F1F1F]"
+                    }`}
+                  >
+                    <span className="block break-words">{opt.label}</span>
+                  </li>
+                );
+              })
+            )}
           </ul>,
-          document.body
+          document.body,
         )}
     </div>
   );

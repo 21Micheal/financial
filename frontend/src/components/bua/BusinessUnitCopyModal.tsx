@@ -7,6 +7,7 @@ import {
   type BUAGroupNode,
 } from "../../services/api";
 import { extractApiError, normalizeBUCode, validateBUCode } from "../../lib/buaValidation";
+import CustomListbox from "../ui/CustomListbox";
 
 interface BusinessUnitCopyModalProps {
   units: BUABusinessUnitNode[];
@@ -77,16 +78,20 @@ export function BusinessUnitCopyModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]">
       <div className="w-full max-w-xl border border-[#C8CDD2] bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-[#C8CDD2] bg-[#F6F7F8] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-[#C8CDD2] bg-[#F6F8FC] px-5 py-3.5">
           <div>
             <span className="block text-[10px] font-bold uppercase tracking-wider text-[#287EAD]">
               CONTROLLED COPY WORKFLOW
             </span>
             <h3 className="text-base font-bold text-[#182332]">Copy Business Unit</h3>
           </div>
-          <button type="button" onClick={onClose} className="text-slate-500 hover:text-slate-800">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 text-slate-500 hover:bg-white hover:text-slate-800"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -100,53 +105,49 @@ export function BusinessUnitCopyModal({
           )}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs">
+            <div className="block text-xs">
               <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
                 Source Business Unit *
               </span>
-              <select
-                required
+              <CustomListbox
+                ariaLabel="Source Business Unit"
                 value={sourceBuId}
-                onChange={(e) => setSourceBuId(e.target.value)}
-                className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
-              >
-                {units.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.code} — {u.name} ({u.group_type_display})
-                  </option>
-                ))}
-              </select>
-            </label>
+                onChange={setSourceBuId}
+                placeholder="Select source..."
+                options={units.map((u) => ({
+                  value: u.id,
+                  label: `${u.code} — ${u.name} (${u.group_type_display})`,
+                }))}
+              />
+            </div>
 
-            <label className="block text-xs">
+            <div className="block text-xs">
               <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
                 Destination Group *
               </span>
-              <select
-                required
+              <CustomListbox
+                ariaLabel="Destination Group"
                 value={destGroupId}
-                onChange={(e) => setDestGroupId(e.target.value)}
-                className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
-              >
-                {groups.map((g) => {
+                onChange={setDestGroupId}
+                placeholder="Select destination group..."
+                options={groups.map((g) => {
                   const full = g.business_unit_count >= g.max_business_units;
-                  return (
-                    <option key={g.id} value={g.id} disabled={full}>
-                      {g.name} ({g.group_type_display}) — {g.business_unit_count}/{g.max_business_units}
-                      {full ? " [FULL]" : ""}
-                    </option>
-                  );
+                  return {
+                    value: g.id,
+                    disabled: full,
+                    label: `${g.name} (${g.group_type_display}) — ${g.business_unit_count}/${g.max_business_units}${full ? " [FULL]" : ""}`,
+                  };
                 })}
-              </select>
-            </label>
+              />
+            </div>
           </div>
 
           {destGroup && destGroup.group_type !== "LIVE" && (
-            <div className="border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <p className="text-xs text-amber-800">
               Destination is a <strong>{destGroup.group_type_display}</strong> environment: you may
               reuse an existing Live Business Unit code, and the copy remains isolated from
               operational ERP modules.
-            </div>
+            </p>
           )}
 
           <div className="grid gap-3 sm:grid-cols-3">

@@ -69,20 +69,20 @@ export default function LoginPage() {
   };
 
   const primaryBtn =
-    "flex h-[clamp(42px,6vh,52px)] w-full items-center justify-center gap-3 rounded-xl text-[clamp(16px,2vh,18px)] font-semibold text-white " +
+    "flex h-[clamp(42px,6vh,52px)] w-full items-center justify-center gap-3 text-[clamp(16px,2vh,18px)] font-semibold text-white " +
     "[background:linear-gradient(180deg,#1a84c7_0%,#0d5fa3_100%)] shadow-[0_10px_22px_rgba(13,95,163,0.28)] " +
     "transition enabled:hover:shadow-[0_12px_26px_rgba(13,95,163,0.36)] enabled:active:translate-y-px " +
     "disabled:cursor-wait disabled:opacity-60";
 
   const secondaryBtn =
-    "flex h-[clamp(42px,6vh,52px)] w-full items-center justify-center gap-3 rounded-xl border-[1.5px] border-[#d6dee9] bg-white " +
+    "flex h-[clamp(42px,6vh,52px)] w-full items-center justify-center gap-3 border-[1.5px] border-[#d6dee9] bg-white " +
     "text-[clamp(16px,2vh,18px)] font-semibold text-[#0b2545] transition " +
     "enabled:hover:border-[#1a84c7] enabled:hover:bg-[#f6fafe] enabled:hover:shadow-[0_6px_16px_rgba(13,95,163,0.12)] " +
     "enabled:active:translate-y-px disabled:cursor-wait disabled:opacity-60";
 
   return (
     <div className="grid h-dvh place-items-center overflow-hidden px-[clamp(12px,2vw,24px)] py-[clamp(10px,3vh,40px)] [background:radial-gradient(1200px_600px_at_100%_0%,rgba(26,132,199,0.35),transparent_60%),radial-gradient(900px_500px_at_0%_100%,rgba(26,132,199,0.12),transparent_60%),linear-gradient(135deg,#eef4fb_0%,#dfeaf7_100%)]">
-      <main className="grid h-auto max-h-full w-[min(1180px,100%)] max-w-[620px] grid-cols-1 overflow-hidden rounded-[clamp(18px,3vh,28px)] bg-white shadow-[0_30px_80px_rgba(13,52,99,0.18),0_2px_6px_rgba(13,52,99,0.06)] lg:h-full lg:max-h-[720px] lg:max-w-none lg:grid-cols-[45%_55%]">
+      <main className="grid h-auto max-h-full w-[min(1180px,100%)] max-w-[620px] grid-cols-1 overflow-hidden bg-white shadow-[0_30px_80px_rgba(13,52,99,0.18),0_2px_6px_rgba(13,52,99,0.06)] lg:h-full lg:max-h-[720px] lg:max-w-none lg:grid-cols-[45%_55%]">
         {/* ---------------- Sign-in panel ---------------- */}
         <section className="relative flex min-h-0 flex-col overflow-y-auto px-[22px] pb-[clamp(10px,2.2vh,22px)] pt-[clamp(18px,4.6vh,44px)] [background:radial-gradient(500px_220px_at_0%_100%,rgba(26,132,199,0.08),transparent_70%),#fff] sm:px-[clamp(26px,4vw,56px)] lg:overflow-visible">
           <header className="mb-[clamp(14px,3.4vh,32px)] flex items-center gap-[clamp(12px,2vh,20px)]">
@@ -108,12 +108,12 @@ export default function LoginPage() {
           <p className="mt-[clamp(6px,1.2vh,10px)] max-w-[440px] text-[clamp(14px,1.9vh,16px)] leading-[1.45] text-[#5b6b82]">
             Sign in to access your organization&apos;s connected business systems.
           </p>
-          <div className="mb-[clamp(12px,2.8vh,24px)] mt-[clamp(10px,2.4vh,20px)] h-[3px] w-24 flex-none rounded-[3px] [background:linear-gradient(90deg,#1a84c7,#e3192a)]" />
+          <div className="mb-[clamp(12px,2.8vh,24px)] mt-[clamp(10px,2.4vh,20px)] h-[3px] w-24 flex-none [background:linear-gradient(90deg,#1a84c7,#e3192a)]" />
 
           {error && (
             <div
               role="alert"
-              className="mb-[clamp(10px,2.2vh,20px)] flex items-start gap-2.5 rounded-[10px] border border-[#f7c3c9] bg-[#fdecee] px-3.5 py-2.5 text-sm text-[#a8101e]"
+              className="mb-[clamp(10px,2.2vh,20px)] flex items-start gap-2.5 border border-[#f7c3c9] bg-[#fdecee] px-3.5 py-2.5 text-sm text-[#a8101e]"
             >
               <span className="mt-px flex-none">
                 <AlertIcon />
@@ -122,7 +122,7 @@ export default function LoginPage() {
             </div>
           )}
 
-          <div className="mb-[clamp(10px,2.2vh,20px)] flex items-center gap-3 rounded-[10px] bg-[#eef6fc] px-3.5 py-2.5 text-sm text-[#33415c]">
+          <div className="mb-[clamp(10px,2.2vh,20px)] flex items-center gap-3 bg-[#eef6fc] px-3.5 py-2.5 text-sm text-[#33415c]">
             <span
               className="grid h-[26px] w-[26px] flex-none place-items-center rounded-full bg-[#d4eef5] text-[#0d5fa3]"
               aria-hidden="true"
@@ -183,7 +183,7 @@ export default function LoginPage() {
             </button>
           </div>
           {showHelp && (
-            <p className="mt-[clamp(10px,2.2vh,20px)] rounded-[10px] bg-[#eef6fc] px-3.5 py-2.5 text-sm text-[#33415c]">
+            <p className="mt-[clamp(10px,2.2vh,20px)] bg-[#eef6fc] px-3.5 py-2.5 text-sm text-[#33415c]">
               Access is managed by your organization. You may be redirected to your identity
               provider to complete sign-in. If you have trouble, contact IT support.
             </p>

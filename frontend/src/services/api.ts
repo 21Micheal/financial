@@ -265,6 +265,8 @@ export interface BUADomainNode {
   language_code: string
   language_description: string
   allowed_actions: string[]
+  group_count?: number
+  business_unit_count?: number
 }
 
 export interface BUAPermissions {
@@ -288,6 +290,7 @@ export interface BUADashboardResponse {
   selected_organization_id: string
   max_business_units_per_group: number
   permissions: BUAPermissions
+  domains?: BUADomainNode[]
   domain: BUADomainNode
   groups: BUAGroupNode[]
   pagination: {

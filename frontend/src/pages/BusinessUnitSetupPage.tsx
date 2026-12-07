@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { AlertTriangle, ArrowLeft, Building2, CheckCircle2, Layers, Lock, Save, ShieldCheck, X } from "lucide-react";
+import { useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, Building2, Lock, Save } from "lucide-react";
 import { clsx } from "../components/ui/clsx";
-import { Layout } from "../components/shared/Layout";
-import { WorkspaceCommandBar } from "../components/shared/WorkspaceCommandBar";
+import CustomListbox from "../components/ui/CustomListbox";
+import { ToastContainer, useToast } from "../components/ui/Toast";
+import { BUALayout } from "../components/bua/BUALayout";
 import {
   GeneralEntriesTab,
   validateGeneralEntriesClient,
@@ -79,8 +80,8 @@ export default function BusinessUnitSetupPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [warnings, setWarnings] = useState<string[]>([]);
+  const { toasts, push: pushToast, dismiss: dismissToast } = useToast();
 
   // Tab 1: Header state
   const [name, setName] = useState("");
@@ -252,19 +253,18 @@ export default function BusinessUnitSetupPage() {
   const handleValidate = async () => {
     if (!bu) return;
     setError("");
-    setNotice("");
     if (totalErrors > 0) {
-      setError("Please resolve the highlighted validation errors before saving.");
+      pushToast("Please resolve the highlighted validation errors before saving.", "warning");
       return;
     }
     try {
       const { data } = await buaAPI.validateSetup(bu.id, buildPayload());
       if (data.valid) {
         setWarnings(data.warnings || []);
-        setNotice(`Validation passed (effective periods: ${data.effective_max_periods}).`);
+        pushToast(`Validation passed (effective periods: ${data.effective_max_periods}).`, "success");
       }
     } catch (err: any) {
-      setError(extractApiError(err, "Validation failed."));
+      pushToast(extractApiError(err, "Validation failed."), "error");
     }
   };
 
@@ -272,19 +272,18 @@ export default function BusinessUnitSetupPage() {
     e?.preventDefault();
     if (!bu) return;
     if (totalErrors > 0) {
-      setError("Resolve all tab validation errors before saving.");
+      pushToast("Resolve all tab validation errors before saving.", "warning");
       return;
     }
     setSaving(true);
     setError("");
-    setNotice("");
     try {
       const { data } = await buaAPI.saveSetup(bu.id, buildPayload());
       hydrateFromSetup(data);
       setComment("");
-      setNotice(`Saved Business Unit Setup (v${data.general_entries.config_version}) for ${data.header.code}.`);
+      pushToast(`Saved Business Unit Setup (v${data.general_entries.config_version}) for ${data.header.code}.`, "success");
     } catch (err: any) {
-      setError(extractApiError(err, "Failed to save Business Unit Setup."));
+      pushToast(extractApiError(err, "Failed to save Business Unit Setup."), "error");
     } finally {
       setSaving(false);
     }
@@ -337,132 +336,70 @@ export default function BusinessUnitSetupPage() {
   };
 
   return (
-    <Layout
-      sidebarTitle="BUSINESS UNIT SETUP"
-      sidebarSubtitle={bu ? `${bu.code} — ${bu.name}` : "Loading..."}
-      sidebar={(collapsed) => (
-        <div className="space-y-1 px-2 py-2">
-          <Link
-            to="/bua"
-            className="flex w-full items-center gap-2.5 border-l-4 border-transparent px-2.5 py-2 text-left text-[#1F2933] hover:bg-[#E8EAEC]"
-          >
-            <ArrowLeft className="h-4 w-4 shrink-0" />
-            {!collapsed && <span className="text-sm font-medium">Back to BUA Dashboard</span>}
-          </Link>
-          <Link
-            to="/launcher"
-            className="flex w-full items-center gap-2.5 border-l-4 border-transparent px-2.5 py-2 text-left text-[#1F2933] hover:bg-[#E8EAEC]"
-          >
-            <Layers className="h-4 w-4 shrink-0" />
-            {!collapsed && <span className="text-sm font-medium">Systems launcher</span>}
-          </Link>
-        </div>
-      )}
+    <BUALayout
+      title="Business Unit Setup"
+      subtitle={bu ? `${bu.code} — ${bu.name}` : undefined}
+      navItems={[
+        { id: "back", label: "Back to Directory", icon: <ArrowLeft className="h-4 w-4" />, to: "/bua" },
+        { id: "setup", label: "Business Unit Setup", icon: <Building2 className="h-4 w-4" /> },
+      ]}
+      activeId="setup"
     >
-      <WorkspaceCommandBar
-        actions={
-          <div className="flex items-center gap-2">
-            {canAdmin && bu && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleValidate()}
-                  className="inline-flex items-center gap-1 border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/20"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  Validate
-                </button>
-                <button
-                  type="button"
-                  disabled={saving || totalErrors > 0}
-                  onClick={() => void handleSaveAll()}
-                  className="inline-flex items-center gap-1 border border-white bg-white px-3 py-1 text-xs font-semibold text-[#0B3B60] hover:bg-slate-100 disabled:opacity-50"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {saving ? "Saving..." : "Save Setup"}
-                </button>
-              </>
-            )}
-            <Link
-              to="/bua"
-              className="inline-flex items-center gap-1.5 border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/20"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              BUA Dashboard
-            </Link>
-          </div>
-        }
-      >
-        <div className="flex items-center gap-2 text-white">
-          <Building2 className="h-4 w-4 text-white/80" />
-          <span className="text-xs font-semibold uppercase tracking-wider text-white/80">
-            Business Unit Administration
-          </span>
-          <span className="text-white/40">/</span>
-          <span className="text-sm font-semibold tracking-wide text-white">
-            Business Unit Setup {bu ? `(${bu.code})` : ""}
-          </span>
-        </div>
-      </WorkspaceCommandBar>
-
-      <div className="mx-auto max-w-6xl space-y-5">
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      <div className="mx-auto max-w-[1360px] space-y-5">
         {loading ? (
           <div className="border border-[#C8CDD2] bg-white p-12 text-center text-sm text-slate-500">
             Loading Business Unit Setup...
           </div>
         ) : !bu || !setupData || !generalForm || !v1Form || !v2Form || !v3Form ? (
-          <div className="border border-red-200 bg-red-50 p-6 text-sm text-red-800">
+          <p className="text-sm font-medium text-red-700">
             {error || "Business unit not found."}
-          </div>
+          </p>
         ) : (
           <>
-            {/* Sticky BU Summary Header */}
-            <div className="border border-[#C8CDD2] bg-white p-5 shadow-sm">
+            {/* BU Summary Header — free-text status indicators on plain canvas */}
+            <div className="border-b border-[#C8CDD2] pb-4">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="border border-[#287EAD] bg-[#EEF6FC] px-2.5 py-0.5 font-mono text-sm font-bold text-[#0B3B60]">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="font-mono text-sm font-bold text-[#287EAD]">
                       {bu.code}
                     </span>
-                    <h2 className="text-xl font-bold text-[#182332]">{bu.name}</h2>
+                    <h2 className="text-xl font-semibold text-[#1F1F1F]">{bu.name}</h2>
                     {isDirty && (
-                      <span className="border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                        Unsaved Changes
+                      <span className="text-xs font-semibold text-amber-700">
+                        • Unsaved Changes
                       </span>
                     )}
                     {totalErrors > 0 && (
-                      <span className="border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-800">
-                        {totalErrors} Validation Error{totalErrors === 1 ? "" : "s"}
+                      <span className="text-xs font-semibold text-red-700">
+                        • {totalErrors} Validation Error{totalErrors === 1 ? "" : "s"}
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 text-xs text-slate-600">
+                  <p className="mt-1 text-xs text-[#5F6368]">
                     Domain: <strong>{bu.domain_name}</strong> • Group:{" "}
                     <strong>{bu.business_unit_group}</strong> ({bu.group_type_display}) • Config v
                     {setupData.general_entries.config_version}
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-4 text-xs">
                   <span
                     className={clsx(
-                      "border px-2.5 py-1 font-semibold",
-                      bu.setup_status === "READY"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                        : "border-amber-200 bg-amber-50 text-amber-800",
+                      "font-semibold",
+                      bu.setup_status === "READY" ? "text-emerald-700" : "text-amber-700",
                     )}
                   >
-                    Setup Readiness: {bu.setup_status_display}
+                    Setup: {bu.setup_status_display}
                   </span>
-                  <span className="border border-slate-300 bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
+                  <span className="font-semibold text-slate-700">
                     Connection: {bu.status_display}
                   </span>
                   <span
                     className={clsx(
-                      "border px-2.5 py-1 font-semibold",
-                      bu.is_operationally_ready
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                        : "border-slate-200 bg-slate-50 text-slate-600",
+                      "font-semibold",
+                      bu.is_operationally_ready ? "text-emerald-700" : "text-slate-600",
                     )}
                   >
                     {bu.is_operationally_ready ? "Operationally Active" : "Not Operational"}
@@ -471,37 +408,16 @@ export default function BusinessUnitSetupPage() {
               </div>
 
               {setupData.currency_readiness_issues.length > 0 && (
-                <div className="mt-3 border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <p className="mt-2.5 text-xs text-amber-800">
                   <strong>Currency Readiness Pending:</strong>{" "}
                   {setupData.currency_readiness_issues.join(" • ")}
-                </div>
+                </p>
               )}
             </div>
 
-            {(error || notice) && (
-              <div
-                className={clsx(
-                  "flex items-start gap-2 border px-3.5 py-2.5 text-sm shadow-sm",
-                  error
-                    ? "border-red-200 bg-red-50 text-red-800"
-                    : "border-emerald-200 bg-emerald-50 text-emerald-800",
-                )}
-              >
-                {error ? (
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                ) : (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                )}
-                <span className="flex-1">{error || notice}</span>
-                <button type="button" onClick={() => { setError(""); setNotice(""); }}>
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            )}
-
             {/* 9-Tab Setup Navigation */}
-            <div className="border border-[#C8CDD2] bg-white shadow-sm">
-              <div className="flex overflow-x-auto border-b border-[#C8CDD2] bg-[#F6F7F8]">
+            <div className="border border-[#C8CDD2] bg-white">
+              <div className="flex overflow-x-auto border-b border-[#C8CDD2] bg-[#F6F8FC]">
                 {SETUP_TABS.map((tab) => {
                   const tabErrCount =
                     tab.id === "header"
@@ -530,14 +446,14 @@ export default function BusinessUnitSetupPage() {
                       className={clsx(
                         "flex items-center gap-1.5 whitespace-nowrap border-b-2 px-4 py-2.5 text-xs font-semibold transition-colors",
                         selectedTab === tab.id
-                          ? "border-[#287EAD] bg-white text-[#0B3B60]"
-                          : "border-transparent text-slate-600 hover:bg-slate-100",
+                          ? "border-[#287EAD] bg-white text-[#287EAD]"
+                          : "border-transparent text-[#5F6368] hover:bg-[#EEF6FC]",
                       )}
                     >
                       <span>{tab.label}</span>
                       {tabDirty && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="Unsaved changes" />}
                       {tabErrCount > 0 && (
-                        <span className="rounded-full bg-red-600 px-1.5 py-0.2 text-[10px] font-bold text-white">
+                        <span className="bg-red-600 px-1.5 py-0.2 text-[10px] font-bold text-white">
                           {tabErrCount}
                         </span>
                       )}
@@ -564,23 +480,22 @@ export default function BusinessUnitSetupPage() {
                       </span>
                     </label>
 
-                    <label className="block text-xs">
-                      <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
+                    <div className="block text-xs">
+                      <span className="mb-1 block font-semibold uppercase tracking-wide text-[#5F6368]">
                         Business Unit Group *
                       </span>
-                      <select
+                      <CustomListbox
+                        ariaLabel="Business Unit Group"
+                        className="w-full"
                         disabled={!canAdmin || bu.has_posted_transactions}
                         value={groupId}
-                        onChange={(e) => setGroupId(e.target.value)}
-                        className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-                      >
-                        {groups.map((g) => (
-                          <option key={g.id} value={g.id}>
-                            {g.name} ({g.group_type_display})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        onChange={(val) => setGroupId(val)}
+                        options={groups.map((g) => ({
+                          value: g.id,
+                          label: `${g.name} (${g.group_type_display})`,
+                        }))}
+                      />
+                    </div>
                   </div>
 
                   <label className="block text-xs">
@@ -624,21 +539,23 @@ export default function BusinessUnitSetupPage() {
                       />
                     </label>
 
-                    <label className="block text-xs">
-                      <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
+                    <div className="block text-xs">
+                      <span className="mb-1 block font-semibold uppercase tracking-wide text-[#5F6368]">
                         Setup Readiness Stage
                       </span>
-                      <select
+                      <CustomListbox
+                        ariaLabel="Setup Readiness Stage"
+                        className="w-full"
                         disabled={!canAdmin || bu.setup_status === "READY"}
                         value={setupStatus}
-                        onChange={(e) => setSetupStatus(e.target.value as BUASetupStatus)}
-                        className="w-full border border-[#C8CDD2] bg-white px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-                      >
-                        <option value="DRAFT">Draft</option>
-                        <option value="INCOMPLETE">Incomplete (Setup In Progress)</option>
-                        {bu.setup_status === "READY" && <option value="READY">Ready</option>}
-                      </select>
-                    </label>
+                        onChange={(val) => setSetupStatus(val as BUASetupStatus)}
+                        options={[
+                          { value: "DRAFT", label: "Draft" },
+                          { value: "INCOMPLETE", label: "Incomplete (Setup In Progress)" },
+                          ...(bu.setup_status === "READY" ? [{ value: "READY", label: "Ready" }] : []),
+                        ]}
+                      />
+                    </div>
                   </div>
 
                   <label className="flex items-center gap-2 text-xs text-[#182332]">
@@ -729,7 +646,7 @@ export default function BusinessUnitSetupPage() {
               )}
 
               {canAdmin && ["header", "general", "value1", "value2", "value3"].includes(selectedTab) && (
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#C8CDD2] bg-[#F6F7F8] px-6 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#C8CDD2] bg-[#F6F8FC] px-6 py-3">
                   <input
                     maxLength={255}
                     value={comment}
@@ -741,7 +658,7 @@ export default function BusinessUnitSetupPage() {
                     <button
                       type="button"
                       onClick={() => void handleValidate()}
-                      className="border border-[#C8CDD2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#182332] hover:bg-slate-50"
+                      className="border border-[#C8CDD2] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1F1F1F] hover:bg-[#EEF6FC]"
                     >
                       Validate Configuration
                     </button>
@@ -761,6 +678,6 @@ export default function BusinessUnitSetupPage() {
           </>
         )}
       </div>
-    </Layout>
+    </BUALayout>
   );
 }

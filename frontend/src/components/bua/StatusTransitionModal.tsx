@@ -76,9 +76,9 @@ export function StatusTransitionModal({ target, onClose, onUpdated }: StatusTran
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]">
       <div className="w-full max-w-lg border border-[#C8CDD2] bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-[#C8CDD2] bg-[#F6F7F8] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-[#C8CDD2] bg-[#F6F8FC] px-5 py-3.5">
           <div>
             <span className="block text-[10px] font-bold uppercase tracking-wider text-[#287EAD]">
               LIFECYCLE CONTROL • {target.entityType.replace("_", " ")}
@@ -87,7 +87,11 @@ export function StatusTransitionModal({ target, onClose, onUpdated }: StatusTran
               Change Connection Status — {target.code} ({target.name})
             </h3>
           </div>
-          <button type="button" onClick={onClose} className="text-slate-500 hover:text-slate-800">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 text-slate-500 hover:bg-white hover:text-slate-800"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>

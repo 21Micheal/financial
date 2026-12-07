@@ -263,11 +263,27 @@ class BUADashboardView(APIView):
         paged_group_ids = [g.id for g in paged_groups]
         paged_bu_ids = [bu.id for gid in paged_group_ids for bu in units_by_group.get(gid, [])]
 
+        authorized_domains = list(scope_domains_for_user(request.user).order_by("name"))
+        all_domain_ids = list({d.id for d in authorized_domains} | {domain.id})
+
         domain_counts, group_counts, bu_counts = get_active_operator_counts(
-            domain_ids=[domain.id],
+            domain_ids=all_domain_ids,
             group_ids=paged_group_ids,
             bu_ids=paged_bu_ids,
         )
+
+        domain_group_totals = {
+            row["domain_id"]: row["cnt"]
+            for row in BusinessUnitGroup.objects.filter(domain_id__in=all_domain_ids)
+            .values("domain_id")
+            .annotate(cnt=Count("id"))
+        }
+        domain_bu_totals = {
+            row["domain_id"]: row["cnt"]
+            for row in BusinessUnit.objects.filter(domain_id__in=all_domain_ids)
+            .values("domain_id")
+            .annotate(cnt=Count("id"))
+        }
 
         capabilities = user_capability_map(request.user)
         serializer_ctx = {
@@ -278,6 +294,13 @@ class BUADashboardView(APIView):
             "units_by_group": units_by_group,
             "capabilities": capabilities,
         }
+
+        domains_payload = []
+        for dom in authorized_domains:
+            d_data = DomainNodeSerializer(dom, context=serializer_ctx).data
+            d_data["group_count"] = domain_group_totals.get(dom.id, 0)
+            d_data["business_unit_count"] = domain_bu_totals.get(dom.id, 0)
+            domains_payload.append(d_data)
 
         # Summary metrics across all visible entities in this Domain
         summary_units = list(all_units_qs)
@@ -297,6 +320,7 @@ class BUADashboardView(APIView):
                 "selected_organization_id": str(domain.organization_id),
                 "max_business_units_per_group": MAX_BUSINESS_UNITS_PER_GROUP,
                 "permissions": capabilities,
+                "domains": domains_payload,
                 "domain": DomainNodeSerializer(domain, context=serializer_ctx).data,
                 "groups": BusinessUnitGroupNodeSerializer(
                     paged_groups, many=True, context=serializer_ctx
