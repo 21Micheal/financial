@@ -47,6 +47,16 @@ class AuditEvent(models.TextChoices):
     SYSTEM_ACCESS_DENIED = "system_access.denied", "System Access Denied (Not Provisioned)"
     SYSTEM_ACCESS_BLOCKED = "system_access.blocked", "System Access Blocked (Not Licensed)"
 
+    # Business Unit Administration (BUA) events
+    BUA_DOMAIN_PROVISIONED = "bua.domain_provisioned", "BUA Domain Provisioned"
+    BUA_GROUP_CREATED = "bua.group_created", "BUA Group Created"
+    BUA_GROUP_AMENDED = "bua.group_amended", "BUA Group Amended"
+    BUA_UNIT_CREATED = "bua.unit_created", "BUA Business Unit Created"
+    BUA_UNIT_AMENDED = "bua.unit_amended", "BUA Business Unit Amended"
+    BUA_STATUS_CHANGED = "bua.status_changed", "BUA Connection Status Changed"
+    BUA_SYNCHRONIZED = "bua.synchronized", "BUA Domain Synchronized"
+    BUA_CROSS_ORG_ACCESS = "bua.cross_org_access", "BUA Cross-Organization Administration"
+
 
 class AuditLog(models.Model):
     """Append-only audit log. Never update or delete rows."""

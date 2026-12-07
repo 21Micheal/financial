@@ -12,6 +12,7 @@ urlpatterns = [
     path("api/v1/launcher/", include("licensing.urls")),
     path("api/v1/auth/", include("accounts.urls")),
     path("api/v1/internal/idp/", include("accounts.internal_urls")),
+    path("api/v1/bua/", include("bua.urls")),
 ]
 
 if settings.DEBUG:

@@ -117,7 +117,7 @@ export const launcherAPI = {
   initiateSSO:        (system: string) => apiClient.post(`/launcher/sso/${system}/`),
 }
 
-export type ManagedUserRole = 'platform_admin' | 'admin' | 'financial_user'
+export type ManagedUserRole = 'platform_admin' | 'admin' | 'financial_user' | 'auditor'
 
 export interface ManagedUser {
   id: string
@@ -163,4 +163,210 @@ export const usersAPI = {
   }>) => apiClient.patch<ManagedUser>(`/auth/users/${id}/`, payload),
   organizations: () =>
     apiClient.get<ManagedOrganization[]>('/auth/organizations/'),
+}
+
+// ── Business Unit Administration (BUA) ───────────────────────────────────────
+export type BUAGroupType = 'LIVE' | 'STORE' | 'PACKED_STORE'
+export type BUAConnectionStatus = 'ONLINE' | 'GOING_OFFLINE' | 'OFFLINE'
+export type BUASetupStatus = 'DRAFT' | 'INCOMPLETE' | 'READY'
+export type BUAConnectivityStatus =
+  | 'NOT_CONFIGURED'
+  | 'CONFIGURED_DISCONNECTED'
+  | 'CONNECTED'
+  | 'ERROR'
+
+export interface BUABusinessUnitNode {
+  id: string
+  entity_type: 'BUSINESS_UNIT'
+  domain_id: string
+  group_id: string
+  business_unit_group: string
+  business_unit_code: string
+  code: string
+  name: string
+  description: string
+  group_type: BUAGroupType
+  group_type_display: string
+  is_live_environment: boolean
+  status: BUAConnectionStatus
+  status_display: string
+  setup_status: BUASetupStatus
+  setup_status_display: string
+  synchronisation_required: boolean
+  sync_reason: string
+  active_operators: number
+  ssc_active: boolean
+  ssc_connectivity_status: BUAConnectivityStatus
+  ssc_connectivity_display: string
+  action_code: string
+  action_date: string | null
+  action_time: string | null
+  comment: string
+  language_code: string
+  language_description: string
+  has_posted_transactions: boolean
+  allowed_actions: string[]
+}
+
+export interface BUAGroupNode {
+  id: string
+  entity_type: 'GROUP'
+  domain_id: string
+  code: string
+  name: string
+  business_unit_group: string
+  business_unit_code: string
+  group_type: BUAGroupType
+  group_type_display: string
+  status: BUAConnectionStatus
+  status_display: string
+  synchronisation_required: boolean
+  sync_reason: string
+  active_operators: number
+  ssc_active: boolean
+  ssc_connectivity_status: BUAConnectivityStatus
+  ssc_connectivity_display: string
+  action_code: string
+  action_date: string | null
+  action_time: string | null
+  comment: string
+  language_code: string
+  language_description: string
+  business_unit_count: number
+  max_business_units: number
+  allowed_actions: string[]
+  business_units: BUABusinessUnitNode[]
+}
+
+export interface BUADomainNode {
+  id: string
+  entity_type: 'DOMAIN'
+  organization_id: string
+  organization_name: string
+  organization_code: string
+  code: string
+  name: string
+  business_unit_group: string
+  business_unit_code: string
+  group_type: 'DOMAIN'
+  group_type_display: string
+  status: BUAConnectionStatus
+  status_display: string
+  synchronisation_required: boolean
+  sync_reason: string
+  active_operators: number
+  ssc_active: boolean
+  ssc_connectivity_status: BUAConnectivityStatus
+  ssc_connectivity_display: string
+  action_code: string
+  action_date: string | null
+  action_time: string | null
+  comment: string
+  language_code: string
+  language_description: string
+  allowed_actions: string[]
+}
+
+export interface BUAPermissions {
+  can_view_dashboard: boolean
+  can_switch_organization: boolean
+  can_create_group: boolean
+  can_amend_group: boolean
+  can_create_bu: boolean
+  can_amend_bu: boolean
+  can_copy_bu: boolean
+  can_change_status: boolean
+  can_synchronize_bu: boolean
+  can_configure_ssc: boolean
+  can_view_audit: boolean
+  can_generate_report: boolean
+  is_read_only: boolean
+}
+
+export interface BUADashboardResponse {
+  organizations: ManagedOrganization[]
+  selected_organization_id: string
+  max_business_units_per_group: number
+  permissions: BUAPermissions
+  domain: BUADomainNode
+  groups: BUAGroupNode[]
+  pagination: {
+    page: number
+    page_size: number
+    total_groups: number
+    total_pages: number
+  }
+  summary: {
+    total_groups: number
+    total_business_units: number
+    live_units: number
+    store_units: number
+    packed_store_units: number
+    online_units: number
+    going_offline_units: number
+    offline_units: number
+    sync_required_count: number
+    domain_active_operators: number
+  }
+}
+
+export interface BUAAuditLogEntry {
+  id: string
+  organization_id: string | null
+  domain_id: string | null
+  entity_type: string
+  entity_id: string
+  entity_code: string
+  action_code: string
+  action_description: string
+  operator_email: string
+  occurred_at: string
+  action_date: string | null
+  action_time: string | null
+  previous_values: Record<string, unknown>
+  new_values: Record<string, unknown>
+  comment: string
+  result: string
+  is_cross_organization: boolean
+}
+
+export const buaAPI = {
+  getDashboard: (params?: {
+    organization_id?: string
+    search?: string
+    group_type?: string
+    status?: string
+    sync_required?: string
+    ordering?: string
+    page?: number
+    page_size?: number
+  }) => apiClient.get<BUADashboardResponse>('/bua/dashboard/', { params }),
+
+  heartbeat: (payload: {
+    session_key: string
+    organization_id?: string
+    business_unit_id?: string
+  }) => apiClient.post('/bua/sessions/heartbeat/', payload),
+
+  disconnect: (payload: {
+    session_key: string
+    organization_id?: string
+    business_unit_id?: string
+  }) => apiClient.post('/bua/sessions/disconnect/', payload),
+
+  transitionStatus: (
+    entityType: 'DOMAIN' | 'GROUP' | 'BUSINESS_UNIT',
+    entityId: string,
+    payload: {
+      status: BUAConnectionStatus
+      comment?: string
+      force_disconnect?: boolean
+    },
+  ) => apiClient.post(`/bua/entities/${entityType}/${entityId}/status/`, payload),
+
+  getAuditLogs: (params?: {
+    organization_id?: string
+    entity_type?: string
+    entity_id?: string
+  }) => apiClient.get<{ count: number; results: BUAAuditLogEntry[] }>('/bua/audit-logs/', { params }),
 }

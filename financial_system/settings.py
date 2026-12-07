@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     "accounts",
     "licensing",
     "audit",
+    "bua",
 ]
 
 MIDDLEWARE = [
@@ -251,3 +252,6 @@ DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default='financial@example.com')
 
 OTP_EMAIL_SUBJECT = 'Your Financial System Login Code'
 OTP_EMAIL_SENDER = DEFAULT_FROM_EMAIL
+
+# Business Unit Administration (BUA)
+BUA_SESSION_IDLE_TIMEOUT_SECONDS = env.int("BUA_SESSION_IDLE_TIMEOUT_SECONDS", default=300)

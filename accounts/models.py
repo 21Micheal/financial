@@ -16,6 +16,7 @@ class Role(models.TextChoices):
     PLATFORM_ADMIN = "platform_admin", "Platform Administrator"
     ADMIN = "admin", "Administrator"
     FINANCIAL_USER = "financial_user", "Financial User"
+    AUDITOR = "auditor", "Auditor"
 
 
 class UserManager(BaseUserManager):

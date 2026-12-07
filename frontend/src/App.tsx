@@ -7,6 +7,7 @@ import BreakGlassRedeemPage from './pages/BreakGlassRedeemPage'
 import ChangePasswordPage from './pages/ChangePasswordPage'
 import UsersPage from './pages/UsersPage'
 import GeneralLedgerPage from './pages/GeneralLedgerPage'
+import BusinessUnitAdminPage from './pages/BusinessUnitAdminPage'
 import { AuthBootstrap } from './components/AuthBootstrap'
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
@@ -58,6 +59,7 @@ function App() {
           <Route path="/change-password" element={<RequireAuth><ChangePasswordPage /></RequireAuth>} />
           <Route path="/launcher"        element={<RequireAuth><LauncherPage /></RequireAuth>} />
           <Route path="/gl"              element={<RequireAuth><GeneralLedgerPage /></RequireAuth>} />
+          <Route path="/bua"             element={<RequireAuth><BusinessUnitAdminPage /></RequireAuth>} />
           <Route path="/users"           element={<RequireAuth><UsersPage /></RequireAuth>} />
 
           {/* Default */}

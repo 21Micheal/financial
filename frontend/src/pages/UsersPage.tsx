@@ -14,6 +14,7 @@ import {
 
 const ROLE_OPTIONS: { value: ManagedUserRole; label: string }[] = [
   { value: "financial_user", label: "Financial user" },
+  { value: "auditor", label: "Auditor" },
   { value: "admin", label: "Administrator" },
   { value: "platform_admin", label: "Platform administrator" },
 ];
