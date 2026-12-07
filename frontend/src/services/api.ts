@@ -330,6 +330,28 @@ export interface BUAAuditLogEntry {
   is_cross_organization: boolean
 }
 
+export interface BUABusinessUnitDetail extends BUABusinessUnitNode {
+  organization_id: string
+  organization_name: string
+  domain_name: string
+  copied_from_id: string | null
+  copied_from_code: string | null
+  copy_metadata: {
+    source_bu_id?: string
+    source_code?: string
+    source_group_id?: string
+    source_group_type?: BUAGroupType
+    copy_configuration?: boolean
+    copy_transaction_data?: boolean
+    transaction_data_copied?: boolean
+    copied_by?: string
+    copied_at?: string
+  }
+  is_operationally_ready: boolean
+  created_at: string
+  updated_at: string
+}
+
 export const buaAPI = {
   getDashboard: (params?: {
     organization_id?: string
@@ -341,6 +363,79 @@ export const buaAPI = {
     page?: number
     page_size?: number
   }) => apiClient.get<BUADashboardResponse>('/bua/dashboard/', { params }),
+
+  listGroups: (organizationId?: string) =>
+    apiClient.get<{ results: BUAGroupNode[] }>('/bua/groups/', {
+      params: organizationId ? { organization_id: organizationId } : undefined,
+    }),
+
+  createGroup: (payload: {
+    organization_id?: string
+    code: string
+    name: string
+    group_type: BUAGroupType
+    connection_status?: BUAConnectionStatus
+    language_code?: string
+    language_description?: string
+    ssc_active?: boolean
+    comment?: string
+  }) => apiClient.post<BUAGroupNode>('/bua/groups/', payload),
+
+  amendGroup: (
+    groupId: string,
+    payload: Partial<{
+      name: string
+      group_type: BUAGroupType
+      language_code: string
+      language_description: string
+      ssc_active: boolean
+      comment: string
+    }>,
+  ) => apiClient.patch<BUAGroupNode>(`/bua/groups/${groupId}/`, payload),
+
+  listBusinessUnits: (organizationId?: string) =>
+    apiClient.get<{ results: BUABusinessUnitNode[] }>('/bua/business-units/', {
+      params: organizationId ? { organization_id: organizationId } : undefined,
+    }),
+
+  getBusinessUnit: (buId: string) =>
+    apiClient.get<BUABusinessUnitDetail>(`/bua/business-units/${buId}/`),
+
+  createBusinessUnit: (payload: {
+    group_id: string
+    code: string
+    name: string
+    description?: string
+    language_code?: string
+    language_description?: string
+    ssc_active?: boolean
+    comment?: string
+  }) => apiClient.post<BUABusinessUnitDetail>('/bua/business-units/', payload),
+
+  amendBusinessUnit: (
+    buId: string,
+    payload: Partial<{
+      group_id: string
+      name: string
+      description: string
+      language_code: string
+      language_description: string
+      ssc_active: boolean
+      setup_status: BUASetupStatus
+      comment: string
+    }>,
+  ) => apiClient.patch<BUABusinessUnitDetail>(`/bua/business-units/${buId}/`, payload),
+
+  copyBusinessUnit: (payload: {
+    source_business_unit_id: string
+    destination_group_id: string
+    new_code: string
+    new_name: string
+    new_description?: string
+    copy_configuration: boolean
+    copy_transaction_data: boolean
+    comment?: string
+  }) => apiClient.post<BUABusinessUnitDetail>('/bua/business-units/copy/', payload),
 
   heartbeat: (payload: {
     session_key: string

@@ -28,6 +28,9 @@ import {
   StatusTransitionModal,
   type StatusTarget,
 } from "../components/bua/StatusTransitionModal";
+import { GroupFormModal } from "../components/bua/GroupFormModal";
+import { BusinessUnitCreateModal } from "../components/bua/BusinessUnitCreateModal";
+import { BusinessUnitCopyModal } from "../components/bua/BusinessUnitCopyModal";
 import { useAuthStore } from "../store/authStore";
 import {
   buaAPI,
@@ -182,6 +185,21 @@ export default function BusinessUnitAdminPage() {
   const [activeTab, setActiveTab] = useState<"hierarchy" | "audit">("hierarchy");
   const [statusTarget, setStatusTarget] = useState<StatusTarget | null>(null);
   const [actionModal, setActionModal] = useState<ActionNoticeModalState | null>(null);
+  const [groupModal, setGroupModal] = useState<{ open: boolean; group: BUAGroupNode | null }>({
+    open: false,
+    group: null,
+  });
+  const [createBuModal, setCreateBuModal] = useState<{
+    open: boolean;
+    initialGroupId?: string;
+    groups: BUAGroupNode[];
+  }>({ open: false, groups: [] });
+  const [copyBuModal, setCopyBuModal] = useState<{
+    open: boolean;
+    sourceUnitId?: string;
+    groups: BUAGroupNode[];
+    units: BUABusinessUnitNode[];
+  }>({ open: false, groups: [], units: [] });
   const [auditLogs, setAuditLogs] = useState<BUAAuditLogEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditEntityFilter, setAuditEntityFilter] = useState<string>("");
@@ -304,6 +322,40 @@ export default function BusinessUnitAdminPage() {
       entityLabel,
       phaseNote,
     });
+  };
+
+  const openCreateBusinessUnitModal = async (initialGroupId?: string) => {
+    try {
+      const orgId = selectedOrgId || dashboard?.selected_organization_id;
+      const { data } = await buaAPI.listGroups(orgId);
+      const allGroups = data.results || [];
+      if (allGroups.length === 0) {
+        setError("Create a Business Unit Group before creating a Business Unit.");
+        return;
+      }
+      setCreateBuModal({ open: true, initialGroupId, groups: allGroups });
+    } catch {
+      setError("Failed to load Business Unit Groups.");
+    }
+  };
+
+  const openCopyBusinessUnitModal = async (sourceUnitId?: string) => {
+    try {
+      const orgId = selectedOrgId || dashboard?.selected_organization_id;
+      const [grpResp, buResp] = await Promise.all([
+        buaAPI.listGroups(orgId),
+        buaAPI.listBusinessUnits(orgId),
+      ]);
+      const allGroups = grpResp.data.results || [];
+      const allUnits = buResp.data.results || [];
+      if (allUnits.length === 0) {
+        setError("No source Business Units available to copy.");
+        return;
+      }
+      setCopyBuModal({ open: true, sourceUnitId, groups: allGroups, units: allUnits });
+    } catch {
+      setError("Failed to load groups and business units for copy.");
+    }
   };
 
   const visibleColumnsList = useMemo(
@@ -478,13 +530,7 @@ export default function BusinessUnitAdminPage() {
         {row.entity_type === "DOMAIN" && allowed.has("create_group") && (
           <button
             type="button"
-            onClick={() =>
-              openContextualAction(
-                "Create Group",
-                row.name,
-                "Business Unit Group creation (Live, Store, Packed Store) is scheduled for Phase 2.",
-              )
-            }
+            onClick={() => setGroupModal({ open: true, group: null })}
             className="inline-flex items-center gap-1 border border-[#287EAD] bg-[#287EAD] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#1f6a92]"
             title="Create Business Unit Group"
           >
@@ -497,13 +543,7 @@ export default function BusinessUnitAdminPage() {
           <button
             type="button"
             disabled={!allowed.has("create_bu")}
-            onClick={() =>
-              openContextualAction(
-                "Create Business Unit",
-                row.name,
-                "Business Unit creation & Business Unit Setup workflow is scheduled for Phase 2.",
-              )
-            }
+            onClick={() => void openCreateBusinessUnitModal(row.id)}
             title={
               allowed.has("create_bu")
                 ? "Create Business Unit in this group"
@@ -519,32 +559,26 @@ export default function BusinessUnitAdminPage() {
         {allowed.has("amend") && (
           <button
             type="button"
-            onClick={() =>
-              openContextualAction(
-                "Amend",
-                `${row.business_unit_code} (${row.name})`,
-                "Configuration Amendment & Business Unit Setup tabs are implemented in Phases 2–5.",
-              )
-            }
+            onClick={() => {
+              if (row.entity_type === "GROUP") {
+                setGroupModal({ open: true, group: row });
+              } else if (row.entity_type === "BUSINESS_UNIT") {
+                navigate(`/bua/units/${row.id}/setup`);
+              }
+            }}
             className="border border-[#C8CDD2] bg-white p-1 text-slate-600 hover:bg-slate-100 hover:text-[#182332]"
-            title="Amend"
+            title={row.entity_type === "BUSINESS_UNIT" ? "Amend / Business Unit Setup" : "Amend Group"}
           >
             <Pencil className="h-3.5 w-3.5" />
           </button>
         )}
 
-        {allowed.has("copy") && (
+        {allowed.has("copy") && row.entity_type === "BUSINESS_UNIT" && (
           <button
             type="button"
-            onClick={() =>
-              openContextualAction(
-                "Copy Business Unit",
-                `${row.business_unit_code} (${row.name})`,
-                "Controlled Business Unit Copy workflow (Live / Store / Packed Store) is implemented in Phase 2.",
-              )
-            }
+            onClick={() => void openCopyBusinessUnitModal(row.id)}
             className="border border-[#C8CDD2] bg-white p-1 text-slate-600 hover:bg-slate-100 hover:text-[#182332]"
-            title="Copy"
+            title="Copy Business Unit"
           >
             <Copy className="h-3.5 w-3.5" />
           </button>
@@ -1143,6 +1177,49 @@ export default function BusinessUnitAdminPage() {
           onUpdated={(msg) => {
             setStatusTarget(null);
             setNotice(msg);
+            void fetchDashboard();
+          }}
+        />
+      )}
+
+      {/* Group Create / Amend Modal */}
+      {groupModal.open && dashboard && (
+        <GroupFormModal
+          organizationId={dashboard.selected_organization_id}
+          domainName={dashboard.domain.name}
+          group={groupModal.group}
+          onClose={() => setGroupModal({ open: false, group: null })}
+          onSaved={(msg) => {
+            setGroupModal({ open: false, group: null });
+            setNotice(msg);
+            void fetchDashboard();
+          }}
+        />
+      )}
+
+      {/* Business Unit Create Modal -> proceeds to Business Unit Setup */}
+      {createBuModal.open && (
+        <BusinessUnitCreateModal
+          groups={createBuModal.groups}
+          initialGroupId={createBuModal.initialGroupId}
+          onClose={() => setCreateBuModal({ open: false, groups: [] })}
+          onCreated={(bu) => {
+            setCreateBuModal({ open: false, groups: [] });
+            navigate(`/bua/units/${bu.id}/setup`);
+          }}
+        />
+      )}
+
+      {/* Business Unit Controlled Copy Modal */}
+      {copyBuModal.open && (
+        <BusinessUnitCopyModal
+          units={copyBuModal.units}
+          groups={copyBuModal.groups}
+          initialSourceUnitId={copyBuModal.sourceUnitId}
+          onClose={() => setCopyBuModal({ open: false, groups: [], units: [] })}
+          onCopied={(bu) => {
+            setCopyBuModal({ open: false, groups: [], units: [] });
+            setNotice(`Copied business unit to ${bu.code} (${bu.name}) in ${bu.business_unit_group}.`);
             void fetchDashboard();
           }}
         />

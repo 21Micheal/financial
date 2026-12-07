@@ -152,6 +152,19 @@ class Domain(models.Model):
             self.last_action_at = timezone.now()
         super().save(*args, **kwargs)
 
+    def build_snapshot(self) -> dict:
+        """Capture lightweight Domain reference snapshot for Packed Store groups."""
+        return {
+            "domain_id": str(self.id),
+            "domain_code": self.code,
+            "domain_name": self.name,
+            "organization_id": str(self.organization_id),
+            "organization_code": self.organization.code,
+            "language_code": self.language_code,
+            "language_description": self.language_description,
+            "captured_at": timezone.now().isoformat(),
+        }
+
 
 class BusinessUnitGroup(models.Model):
     """Logical grouping of up to 100 Business Units inside an organization's Domain."""
@@ -391,6 +404,16 @@ class BusinessUnit(models.Model):
 
     language_code = models.CharField(max_length=16, default="en-GB")
     language_description = models.CharField(max_length=80, default="English")
+
+    # Controlled Copy lineage & configuration/data separation metadata
+    copied_from = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="copied_units",
+    )
+    copy_metadata = models.JSONField(default=dict, blank=True)
 
     last_action_code = models.CharField(max_length=40, blank=True, default="CREATE")
     last_action_at = models.DateTimeField(null=True, blank=True)

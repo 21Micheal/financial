@@ -420,3 +420,343 @@ class BUAPhase1Tests(TestCase):
             log_entry.save()
         with self.assertRaises(ValueError):
             log_entry.delete()
+
+
+@override_settings(BUA_SESSION_IDLE_TIMEOUT_SECONDS=300)
+class BUAPhase2Tests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.org_a = ClientOrganization.objects.create(
+            name="Acme Corp", code="acme", contact_email="ops@acme.test"
+        )
+        self.org_b = ClientOrganization.objects.create(
+            name="Beta Ltd", code="beta", contact_email="ops@beta.test"
+        )
+        self.domain_a = get_or_create_domain_for_organization(self.org_a)
+        self.domain_b = get_or_create_domain_for_organization(self.org_b)
+
+        self.platform_admin = User.objects.create_user(
+            email="platform@flaxem.test",
+            password="secret-pass-123",
+            first_name="Pat",
+            last_name="Platform",
+            role=Role.PLATFORM_ADMIN,
+            organization=self.org_a,
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.admin_a = User.objects.create_user(
+            email="admin@acme.test",
+            password="secret-pass-123",
+            first_name="Ada",
+            last_name="Acme",
+            role=Role.ADMIN,
+            organization=self.org_a,
+        )
+        self.finance_a = User.objects.create_user(
+            email="fin@acme.test",
+            password="secret-pass-123",
+            first_name="Fin",
+            last_name="User",
+            role=Role.FINANCIAL_USER,
+            organization=self.org_a,
+        )
+        self.auditor_a = User.objects.create_user(
+            email="audit@acme.test",
+            password="secret-pass-123",
+            first_name="Aud",
+            last_name="Itor",
+            role=Role.AUDITOR,
+            organization=self.org_a,
+        )
+
+        self.live_grp = BusinessUnitGroup.objects.create(
+            domain=self.domain_a,
+            code="LIVE-1",
+            name="Primary Live",
+            group_type=GroupType.LIVE,
+            connection_status=ConnectionStatus.ONLINE,
+        )
+        self.live_grp_2 = BusinessUnitGroup.objects.create(
+            domain=self.domain_a,
+            code="LIVE-2",
+            name="Secondary Live",
+            group_type=GroupType.LIVE,
+            connection_status=ConnectionStatus.ONLINE,
+        )
+        self.store_grp = BusinessUnitGroup.objects.create(
+            domain=self.domain_a,
+            code="STORE-1",
+            name="Archive Store",
+            group_type=GroupType.STORE,
+            connection_status=ConnectionStatus.OFFLINE,
+        )
+        self.source_bu = BusinessUnit.objects.create(
+            domain=self.domain_a,
+            group=self.live_grp,
+            code="FIN",
+            name="Corporate Finance",
+            description="Main corporate ledger",
+            connection_status=ConnectionStatus.ONLINE,
+            setup_status="READY",
+            has_posted_transactions=True,
+            ssc_active=True,
+        )
+
+    def test_create_and_amend_groups_including_packed_store_and_safeguards(self):
+        self.client.force_authenticate(user=self.admin_a)
+
+        # Create Packed Store group (captures domain snapshot)
+        r_pack = self.client.post(
+            "/api/v1/bua/groups/",
+            {
+                "code": "pack-1",
+                "name": "Packed Templates",
+                "group_type": "PACKED_STORE",
+                "comment": "Initial packed store",
+            },
+            format="json",
+        )
+        self.assertEqual(r_pack.status_code, 201, r_pack.data)
+        packed = BusinessUnitGroup.objects.get(id=r_pack.data["id"])
+        self.assertEqual(packed.code, "PACK-1")
+        self.assertEqual(packed.connection_status, ConnectionStatus.OFFLINE)
+        self.assertEqual(packed.domain_snapshot.get("domain_code"), "DOMAIN")
+
+        # Duplicate group code rejected (409)
+        r_dup = self.client.post(
+            "/api/v1/bua/groups/",
+            {"code": "PACK-1", "name": "Another Name", "group_type": "STORE"},
+            format="json",
+        )
+        self.assertEqual(r_dup.status_code, 409)
+
+        # Cannot change group_type of live_grp when child BU has posted transactions
+        r_block = self.client.patch(
+            f"/api/v1/bua/groups/{self.live_grp.id}/",
+            {"group_type": "STORE", "comment": "Try downgrade"},
+            format="json",
+        )
+        self.assertEqual(r_block.status_code, 409)
+
+        # Amending name succeeds and audits previous/new values
+        r_ok = self.client.patch(
+            f"/api/v1/bua/groups/{self.store_grp.id}/",
+            {"name": "Historical Archive Store", "comment": "Renamed store"},
+            format="json",
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertTrue(
+            BUAAuditLog.objects.filter(
+                entity_type=AuditEntityType.GROUP,
+                entity_id=str(self.store_grp.id),
+                action_code="AMEND_GROUP",
+            ).exists()
+        )
+
+        # Org admin cannot create group in org_b
+        r_cross = self.client.post(
+            "/api/v1/bua/groups/",
+            {
+                "organization_id": str(self.org_b.id),
+                "code": "B-LIVE",
+                "name": "Beta Live",
+                "group_type": "LIVE",
+            },
+            format="json",
+        )
+        self.assertEqual(r_cross.status_code, 403)
+
+    def test_create_business_unit_validation_and_draft_readiness(self):
+        self.client.force_authenticate(user=self.admin_a)
+
+        # Invalid codes rejected (numeric start, ZZZ, wrong length)
+        for bad in ("1AB", "ZZZ", "AB", "ABCD"):
+            resp = self.client.post(
+                "/api/v1/bua/business-units/",
+                {"group_id": str(self.live_grp.id), "code": bad, "description": "Bad Unit"},
+                format="json",
+            )
+            self.assertEqual(resp.status_code, 400, f"Expected 400 for {bad}, got {resp.data}")
+
+        # Duplicate Live code 'FIN' rejected in another LIVE group of same Domain
+        resp_dup = self.client.post(
+            "/api/v1/bua/business-units/",
+            {"group_id": str(self.live_grp_2.id), "code": "FIN", "description": "Duplicate FIN"},
+            format="json",
+        )
+        self.assertEqual(resp_dup.status_code, 409)
+
+        # Same code 'FIN' IS permitted in STORE group
+        resp_store = self.client.post(
+            "/api/v1/bua/business-units/",
+            {"group_id": str(self.store_grp.id), "code": "fin", "description": "Store FIN"},
+            format="json",
+        )
+        self.assertEqual(resp_store.status_code, 201, resp_store.data)
+        self.assertEqual(resp_store.data["code"], "FIN")
+        self.assertFalse(resp_store.data["is_live_environment"])
+
+        # Valid Live creation starts in DRAFT + OFFLINE (not operationally ready)
+        resp_ok = self.client.post(
+            "/api/v1/bua/business-units/",
+            {
+                "group_id": str(self.live_grp.id),
+                "code": "ops",
+                "name": "Regional Ops",
+                "description": "Operations unit",
+                "comment": "Initial create",
+            },
+            format="json",
+        )
+        self.assertEqual(resp_ok.status_code, 201, resp_ok.data)
+        self.assertEqual(resp_ok.data["code"], "OPS")
+        self.assertEqual(resp_ok.data["setup_status"], "DRAFT")
+        self.assertEqual(resp_ok.data["status"], "OFFLINE")
+        self.assertFalse(resp_ok.data["is_operationally_ready"])
+
+    def test_amend_business_unit_immutability_and_transaction_safeguards(self):
+        self.client.force_authenticate(user=self.admin_a)
+
+        # Code cannot be changed
+        r_code = self.client.patch(
+            f"/api/v1/bua/business-units/{self.source_bu.id}/",
+            {"code": "NEW"},
+            format="json",
+        )
+        self.assertEqual(r_code.status_code, 400)
+
+        # Cannot move BU with posted transactions to STORE
+        r_move = self.client.patch(
+            f"/api/v1/bua/business-units/{self.source_bu.id}/",
+            {"group_id": str(self.store_grp.id)},
+            format="json",
+        )
+        self.assertEqual(r_move.status_code, 409)
+
+        # Create clean DRAFT BU, verify cannot force READY in Phase 2, can move to INCOMPLETE
+        draft_bu = BusinessUnit.objects.create(
+            domain=self.domain_a,
+            group=self.live_grp,
+            code="TMP",
+            name="Temp Unit",
+            setup_status="DRAFT",
+        )
+        r_ready = self.client.patch(
+            f"/api/v1/bua/business-units/{draft_bu.id}/",
+            {"setup_status": "READY"},
+            format="json",
+        )
+        self.assertEqual(r_ready.status_code, 400)
+
+        r_amend = self.client.patch(
+            f"/api/v1/bua/business-units/{draft_bu.id}/",
+            {
+                "name": "Temp Unit Amended",
+                "setup_status": "INCOMPLETE",
+                "comment": "Updated setup header",
+            },
+            format="json",
+        )
+        self.assertEqual(r_amend.status_code, 200)
+        self.assertEqual(r_amend.data["name"], "Temp Unit Amended")
+        self.assertEqual(r_amend.data["setup_status"], "INCOMPLETE")
+
+    def test_controlled_copy_business_unit_and_non_admin_forbidden(self):
+        self.client.force_authenticate(user=self.admin_a)
+
+        # Copy Live FIN into Store with SAME code FIN, copying config ONLY (not transactions)
+        r_copy = self.client.post(
+            "/api/v1/bua/business-units/copy/",
+            {
+                "source_business_unit_id": str(self.source_bu.id),
+                "destination_group_id": str(self.store_grp.id),
+                "new_code": "FIN",
+                "new_name": "FIN Store Copy",
+                "copy_configuration": True,
+                "copy_transaction_data": False,
+                "comment": "Config-only backup",
+            },
+            format="json",
+        )
+        self.assertEqual(r_copy.status_code, 201, r_copy.data)
+        self.assertEqual(r_copy.data["code"], "FIN")
+        self.assertEqual(r_copy.data["status"], "OFFLINE")
+        self.assertFalse(r_copy.data["is_live_environment"])
+        self.assertFalse(r_copy.data["has_posted_transactions"])
+        self.assertTrue(r_copy.data["synchronisation_required"])
+        self.assertEqual(r_copy.data["copied_from_code"], "FIN")
+        self.assertFalse(r_copy.data["copy_metadata"]["transaction_data_copied"])
+
+        # Copying again into the same destination group with code FIN must NOT overwrite (409)
+        r_overwrite = self.client.post(
+            "/api/v1/bua/business-units/copy/",
+            {
+                "source_business_unit_id": str(self.source_bu.id),
+                "destination_group_id": str(self.store_grp.id),
+                "new_code": "FIN",
+                "new_name": "Attempt Overwrite",
+                "copy_configuration": True,
+                "copy_transaction_data": False,
+            },
+            format="json",
+        )
+        self.assertEqual(r_overwrite.status_code, 409)
+
+        # Copy into Packed Store with transaction data enabled
+        packed_grp = BusinessUnitGroup.objects.create(
+            domain=self.domain_a,
+            code="PACK-ARC",
+            name="Packed Archive",
+            group_type=GroupType.PACKED_STORE,
+        )
+        r_pack_copy = self.client.post(
+            "/api/v1/bua/business-units/copy/",
+            {
+                "source_business_unit_id": str(self.source_bu.id),
+                "destination_group_id": str(packed_grp.id),
+                "new_code": "FIN",
+                "new_name": "FIN Packed Snapshot",
+                "copy_configuration": True,
+                "copy_transaction_data": True,
+            },
+            format="json",
+        )
+        self.assertEqual(r_pack_copy.status_code, 201, r_pack_copy.data)
+        self.assertTrue(r_pack_copy.data["has_posted_transactions"])
+        self.assertTrue(r_pack_copy.data["copy_metadata"]["transaction_data_copied"])
+        packed_grp.refresh_from_db()
+        self.assertEqual(packed_grp.domain_snapshot.get("domain_code"), "DOMAIN")
+
+        # Non-admin roles (financial_user & auditor) cannot create, amend, or copy
+        for role_user in (self.finance_a, self.auditor_a):
+            self.client.force_authenticate(user=role_user)
+            self.assertEqual(
+                self.client.post(
+                    "/api/v1/bua/groups/",
+                    {"code": "X1", "name": "X1", "group_type": "LIVE"},
+                    format="json",
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    "/api/v1/bua/business-units/",
+                    {"group_id": str(self.live_grp.id), "code": "NEW", "description": "No"},
+                    format="json",
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    "/api/v1/bua/business-units/copy/",
+                    {
+                        "source_business_unit_id": str(self.source_bu.id),
+                        "destination_group_id": str(self.store_grp.id),
+                        "new_code": "CPY",
+                        "new_name": "No",
+                    },
+                    format="json",
+                ).status_code,
+                403,
+            )

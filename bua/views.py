@@ -36,7 +36,14 @@ from .permissions import (
 )
 from .serializers import (
     BUAAuditLogSerializer,
+    BusinessUnitAmendSerializer,
+    BusinessUnitCopySerializer,
+    BusinessUnitCreateSerializer,
+    BusinessUnitDetailSerializer,
+    BusinessUnitGroupAmendSerializer,
+    BusinessUnitGroupCreateSerializer,
     BusinessUnitGroupNodeSerializer,
+    BusinessUnitNodeSerializer,
     DomainNodeSerializer,
     SessionDisconnectSerializer,
     SessionHeartbeatSerializer,
@@ -44,7 +51,13 @@ from .serializers import (
 )
 from .services import (
     ActiveOperatorsBlockingOfflineError,
+    ConflictError,
     ConnectionBlockedError,
+    amend_business_unit,
+    amend_business_unit_group,
+    copy_business_unit,
+    create_business_unit,
+    create_business_unit_group,
     disconnect_operator_session,
     get_active_operator_counts,
     get_or_create_domain_for_organization,
@@ -472,3 +485,292 @@ class BUAAuditLogListView(APIView):
                 "results": BUAAuditLogSerializer(entries, many=True).data,
             }
         )
+
+
+# ── Phase 2 Views: Group & Business Unit Create, Amend, Copy ─────────────────
+
+
+def _validation_error_payload(exc: ValidationError) -> dict:
+    if hasattr(exc, "message_dict"):
+        first_msg = next(iter(exc.message_dict.values()))
+        detail = first_msg[0] if isinstance(first_msg, list) and first_msg else str(exc)
+        return {"detail": detail, "errors": exc.message_dict}
+    return {"detail": exc.messages[0] if getattr(exc, "messages", None) else str(exc)}
+
+
+class BusinessUnitGroupListCreateView(APIView):
+    """List groups in Domain or create a new Live / Store / Packed Store group."""
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [IsAuthenticated(), CanViewBUADashboard()]
+        return [IsAuthenticated(), CanAdministerBUA()]
+
+    def get(self, request):
+        try:
+            domain = _resolve_target_domain(request)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"results": []})
+
+        groups = list(scope_groups_for_user(request.user, domain=domain).order_by("name", "code"))
+        group_bu_totals = {
+            row["group_id"]: row["cnt"]
+            for row in BusinessUnit.objects.filter(domain=domain)
+            .values("group_id")
+            .annotate(cnt=Count("id"))
+        }
+        ctx = {
+            "group_bu_totals": group_bu_totals,
+            "units_by_group": {},
+            "capabilities": user_capability_map(request.user),
+        }
+        return Response({"results": BusinessUnitGroupNodeSerializer(groups, many=True, context=ctx).data})
+
+    def post(self, request):
+        serializer = BusinessUnitGroupCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            domain = _resolve_target_domain(request, explicit_org_id=data.get("organization_id"))
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"detail": "Organization Domain not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            group = create_business_unit_group(
+                domain=domain,
+                code=data["code"],
+                name=data["name"],
+                group_type=data["group_type"],
+                actor=request.user,
+                language_code=data.get("language_code", "en-GB"),
+                language_description=data.get("language_description", "English"),
+                ssc_active=data.get("ssc_active", False),
+                connection_status=data.get("connection_status"),
+                comment=data.get("comment", ""),
+                request=request,
+            )
+        except ConflictError as exc:
+            return Response({"detail": exc.message}, status=exc.status_code)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+
+        ctx = {"group_bu_totals": {group.id: 0}, "units_by_group": {}, "capabilities": user_capability_map(request.user)}
+        return Response(BusinessUnitGroupNodeSerializer(group, context=ctx).data, status=status.HTTP_201_CREATED)
+
+
+class BusinessUnitGroupDetailView(APIView):
+    """Retrieve or amend an existing Business Unit Group."""
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [IsAuthenticated(), CanViewBUADashboard()]
+        return [IsAuthenticated(), CanAdministerBUA()]
+
+    def get(self, request, group_id):
+        group = scope_groups_for_user(request.user).filter(id=group_id).first()
+        if group is None:
+            return Response({"detail": "Business unit group not found."}, status=status.HTTP_404_NOT_FOUND)
+        count = BusinessUnit.objects.filter(group=group).count()
+        ctx = {"group_bu_totals": {group.id: count}, "units_by_group": {}, "capabilities": user_capability_map(request.user)}
+        return Response(BusinessUnitGroupNodeSerializer(group, context=ctx).data)
+
+    def patch(self, request, group_id):
+        group = scope_groups_for_user(request.user).filter(id=group_id).first()
+        if group is None:
+            return Response({"detail": "Business unit group not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        serializer = BusinessUnitGroupAmendSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        comment = data.pop("comment", "")
+
+        try:
+            updated = amend_business_unit_group(
+                group=group,
+                actor=request.user,
+                data=data,
+                comment=comment,
+                request=request,
+            )
+        except ConflictError as exc:
+            return Response({"detail": exc.message}, status=exc.status_code)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+
+        count = BusinessUnit.objects.filter(group=updated).count()
+        ctx = {"group_bu_totals": {updated.id: count}, "units_by_group": {}, "capabilities": user_capability_map(request.user)}
+        return Response(BusinessUnitGroupNodeSerializer(updated, context=ctx).data)
+
+
+class BusinessUnitListCreateView(APIView):
+    """List accessible business units or create a new Business Unit into Setup."""
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [IsAuthenticated(), CanViewBUADashboard()]
+        return [IsAuthenticated(), CanAdministerBUA()]
+
+    def get(self, request):
+        try:
+            domain = _resolve_target_domain(request)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"results": []})
+
+        units = list(scope_business_units_for_user(request.user, domain=domain).order_by("code", "name"))
+        ctx = {"capabilities": user_capability_map(request.user)}
+        return Response({"results": BusinessUnitNodeSerializer(units, many=True, context=ctx).data})
+
+    def post(self, request):
+        serializer = BusinessUnitCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        group = scope_groups_for_user(request.user).filter(id=data["group_id"]).first()
+        if group is None:
+            # Distinguish non-existent from cross-tenant unauthorized when possible
+            if BusinessUnitGroup.objects.filter(id=data["group_id"]).exists():
+                return Response(
+                    {"detail": "Cannot create business units outside your organization."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            return Response({"detail": "Business unit group not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            bu = create_business_unit(
+                group=group,
+                code=data["code"],
+                name=data.get("name", ""),
+                description=data.get("description", ""),
+                actor=request.user,
+                language_code=data.get("language_code", "en-GB"),
+                language_description=data.get("language_description", "English"),
+                ssc_active=data.get("ssc_active", False),
+                comment=data.get("comment", ""),
+                request=request,
+            )
+        except ConflictError as exc:
+            return Response({"detail": exc.message}, status=exc.status_code)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+
+        ctx = {"capabilities": user_capability_map(request.user)}
+        return Response(BusinessUnitDetailSerializer(bu, context=ctx).data, status=status.HTTP_201_CREATED)
+
+
+class BusinessUnitDetailView(APIView):
+    """Retrieve or amend a Business Unit (and enforce delete safeguard)."""
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [IsAuthenticated(), CanViewBUADashboard()]
+        return [IsAuthenticated(), CanAdministerBUA()]
+
+    def get(self, request, bu_id):
+        bu = scope_business_units_for_user(request.user).filter(id=bu_id).first()
+        if bu is None:
+            if BusinessUnit.objects.filter(id=bu_id).exists():
+                return Response({"detail": "Not authorized to access this business unit."}, status=status.HTTP_403_FORBIDDEN)
+            return Response({"detail": "Business unit not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        _, _, bu_counts = get_active_operator_counts(domain_ids=[], group_ids=[], bu_ids=[bu.id])
+        ctx = {"bu_counts": bu_counts, "capabilities": user_capability_map(request.user)}
+        return Response(BusinessUnitDetailSerializer(bu, context=ctx).data)
+
+    def patch(self, request, bu_id):
+        bu = scope_business_units_for_user(request.user).filter(id=bu_id).first()
+        if bu is None:
+            if BusinessUnit.objects.filter(id=bu_id).exists():
+                return Response({"detail": "Not authorized to amend this business unit."}, status=status.HTTP_403_FORBIDDEN)
+            return Response({"detail": "Business unit not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        serializer = BusinessUnitAmendSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        comment = data.pop("comment", "")
+
+        try:
+            updated = amend_business_unit(
+                bu=bu,
+                actor=request.user,
+                data=data,
+                comment=comment,
+                request=request,
+            )
+        except ConflictError as exc:
+            return Response({"detail": exc.message}, status=exc.status_code)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+
+        ctx = {"capabilities": user_capability_map(request.user)}
+        return Response(BusinessUnitDetailSerializer(updated, context=ctx).data)
+
+
+class BusinessUnitCopyView(APIView):
+    """Controlled Business Unit copy across Live, Store, and Packed Store groups."""
+
+    permission_classes = [IsAuthenticated, CanAdministerBUA]
+
+    def post(self, request):
+        serializer = BusinessUnitCopySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        source_bu = scope_business_units_for_user(request.user).filter(
+            id=data["source_business_unit_id"]
+        ).first()
+        if source_bu is None:
+            if BusinessUnit.objects.filter(id=data["source_business_unit_id"]).exists():
+                return Response(
+                    {"detail": "Not authorized to copy this source business unit."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            return Response({"detail": "Source business unit not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        dest_group = scope_groups_for_user(request.user).filter(
+            id=data["destination_group_id"]
+        ).first()
+        if dest_group is None:
+            if BusinessUnitGroup.objects.filter(id=data["destination_group_id"]).exists():
+                return Response(
+                    {"detail": "Not authorized for destination business unit group."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            return Response({"detail": "Destination business unit group not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            copied = copy_business_unit(
+                source_bu=source_bu,
+                destination_group=dest_group,
+                new_code=data["new_code"],
+                new_name=data.get("new_name", ""),
+                new_description=data.get("new_description", ""),
+                copy_configuration=data.get("copy_configuration", True),
+                copy_transaction_data=data.get("copy_transaction_data", False),
+                actor=request.user,
+                comment=data.get("comment", ""),
+                request=request,
+            )
+        except ConflictError as exc:
+            return Response({"detail": exc.message}, status=exc.status_code)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+
+        ctx = {"capabilities": user_capability_map(request.user)}
+        return Response(BusinessUnitDetailSerializer(copied, context=ctx).data, status=status.HTTP_201_CREATED)

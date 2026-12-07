@@ -10,7 +10,10 @@ from .models import (
     BusinessUnitGroup,
     ConnectionStatus,
     Domain,
+    GroupType,
     MAX_BUSINESS_UNITS_PER_GROUP,
+    SetupStatus,
+    validate_bu_code,
 )
 
 
@@ -341,3 +344,116 @@ class BUAAuditLogSerializer(serializers.ModelSerializer):
     def get_action_time(self, obj):
         _, time_str = _format_action_datetime(obj.occurred_at)
         return time_str
+
+
+# ── Phase 2 Serializers ──────────────────────────────────────────────────────
+
+
+class BusinessUnitGroupCreateSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField(required=False, allow_null=True)
+    code = serializers.CharField(max_length=20)
+    name = serializers.CharField(max_length=150)
+    group_type = serializers.ChoiceField(choices=GroupType.choices)
+    connection_status = serializers.ChoiceField(choices=ConnectionStatus.choices, required=False)
+    language_code = serializers.CharField(max_length=16, required=False, default="en-GB")
+    language_description = serializers.CharField(max_length=80, required=False, default="English")
+    ssc_active = serializers.BooleanField(required=False, default=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class BusinessUnitGroupAmendSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=20, required=False)
+    name = serializers.CharField(max_length=150, required=False)
+    group_type = serializers.ChoiceField(choices=GroupType.choices, required=False)
+    language_code = serializers.CharField(max_length=16, required=False)
+    language_description = serializers.CharField(max_length=80, required=False)
+    ssc_active = serializers.BooleanField(required=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class BusinessUnitCreateSerializer(serializers.Serializer):
+    group_id = serializers.UUIDField()
+    code = serializers.CharField(max_length=3)
+    name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    language_code = serializers.CharField(max_length=16, required=False, default="en-GB")
+    language_description = serializers.CharField(max_length=80, required=False, default="English")
+    ssc_active = serializers.BooleanField(required=False, default=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+    def validate_code(self, value):
+        try:
+            return validate_bu_code(value)
+        except Exception as exc:
+            raise serializers.ValidationError(getattr(exc, "message", str(exc)))
+
+    def validate(self, attrs):
+        if not (attrs.get("name") or "").strip() and not (attrs.get("description") or "").strip():
+            raise serializers.ValidationError("Business unit description or name is required.")
+        return attrs
+
+
+class BusinessUnitAmendSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=10, required=False)
+    group_id = serializers.UUIDField(required=False)
+    name = serializers.CharField(max_length=150, required=False)
+    description = serializers.CharField(required=False, allow_blank=True)
+    language_code = serializers.CharField(max_length=16, required=False)
+    language_description = serializers.CharField(max_length=80, required=False)
+    ssc_active = serializers.BooleanField(required=False)
+    setup_status = serializers.ChoiceField(choices=SetupStatus.choices, required=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class BusinessUnitCopySerializer(serializers.Serializer):
+    source_business_unit_id = serializers.UUIDField()
+    destination_group_id = serializers.UUIDField()
+    new_code = serializers.CharField(max_length=3)
+    new_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    new_description = serializers.CharField(required=False, allow_blank=True, default="")
+    copy_configuration = serializers.BooleanField(required=False, default=True)
+    copy_transaction_data = serializers.BooleanField(required=False, default=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+    def validate_new_code(self, value):
+        try:
+            return validate_bu_code(value)
+        except Exception as exc:
+            raise serializers.ValidationError(getattr(exc, "message", str(exc)))
+
+    def validate(self, attrs):
+        if not (attrs.get("new_name") or "").strip() and not (attrs.get("new_description") or "").strip():
+            raise serializers.ValidationError("New business unit name or description is required.")
+        return attrs
+
+
+class BusinessUnitDetailSerializer(BusinessUnitNodeSerializer):
+    copied_from_id = serializers.UUIDField(read_only=True)
+    copied_from_code = serializers.SerializerMethodField()
+    is_operationally_ready = serializers.SerializerMethodField()
+    organization_id = serializers.UUIDField(source="domain.organization_id", read_only=True)
+    organization_name = serializers.CharField(source="domain.organization.name", read_only=True)
+    domain_name = serializers.CharField(source="domain.name", read_only=True)
+
+    class Meta(BusinessUnitNodeSerializer.Meta):
+        fields = BusinessUnitNodeSerializer.Meta.fields + [
+            "organization_id",
+            "organization_name",
+            "domain_name",
+            "copied_from_id",
+            "copied_from_code",
+            "copy_metadata",
+            "is_operationally_ready",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_copied_from_code(self, obj):
+        return obj.copied_from.code if obj.copied_from_id else None
+
+    def get_is_operationally_ready(self, obj) -> bool:
+        return bool(
+            obj.is_live_environment
+            and obj.setup_status == SetupStatus.READY
+            and obj.connection_status == ConnectionStatus.ONLINE
+        )

@@ -29,11 +29,26 @@ from .models import (
     BusinessUnit,
     BusinessUnitGroup,
     ConnectionStatus,
+    ConnectivityStatus,
     Domain,
+    GroupType,
+    MAX_BUSINESS_UNITS_PER_GROUP,
     OperatorSession,
     SessionScope,
+    SetupStatus,
+    normalize_bu_code,
+    validate_bu_code,
 )
 from .permissions import is_platform_admin, scope_business_units_for_user, scope_domains_for_user
+
+
+class ConflictError(Exception):
+    """Raised when an operation conflicts with uniqueness, capacity, or transaction safeguards."""
+
+    def __init__(self, message: str, status_code: int = 409):
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
 
 
 class ConnectionBlockedError(Exception):
@@ -524,3 +539,536 @@ def transition_connection_status(
         central_event=AuditEvent.BUA_STATUS_CHANGED,
     )
     return entity
+
+
+# ── Phase 2: Creation, Amendment, and Controlled Copying ─────────────────────
+
+
+def _ensure_domain_admin_access(actor, domain: Domain) -> None:
+    if not is_platform_admin(actor) and getattr(actor, "organization_id", None) != domain.organization_id:
+        raise PermissionDenied("You cannot administer Business Unit entities outside your organization.")
+
+
+@transaction.atomic
+def create_business_unit_group(
+    *,
+    domain: Domain,
+    code: str,
+    name: str,
+    group_type: str,
+    actor,
+    language_code: str = "en-GB",
+    language_description: str = "English",
+    ssc_active: bool = False,
+    connection_status: str | None = None,
+    comment: str = "",
+    request=None,
+) -> BusinessUnitGroup:
+    """Create a Live, Store, or Packed Store Business Unit Group within a Domain."""
+    _ensure_domain_admin_access(actor, domain)
+
+    norm_code = (code or "").strip().upper()
+    norm_name = (name or "").strip()
+    if not norm_code:
+        raise ValidationError({"code": "Group code is required."})
+    if not norm_name:
+        raise ValidationError({"name": "Group name is required."})
+    if group_type not in GroupType.values:
+        raise ValidationError({"group_type": f"Invalid group type. Choose from: {', '.join(GroupType.values)}."})
+
+    if BusinessUnitGroup.objects.filter(domain=domain, code=norm_code).exists():
+        raise ConflictError(f"A group with code '{norm_code}' already exists in this Domain.")
+    if BusinessUnitGroup.objects.filter(domain=domain, name=norm_name).exists():
+        raise ConflictError(f"A group named '{norm_name}' already exists in this Domain.")
+
+    default_status = ConnectionStatus.ONLINE if group_type == GroupType.LIVE else ConnectionStatus.OFFLINE
+    resolved_status = connection_status or default_status
+    if resolved_status not in ConnectionStatus.values:
+        raise ValidationError({"connection_status": "Invalid connection status."})
+
+    now = timezone.now()
+    snapshot = domain.build_snapshot() if group_type == GroupType.PACKED_STORE else {}
+    action_comment = comment.strip() or f"Created {group_type} group {norm_code}"
+
+    group = BusinessUnitGroup.objects.create(
+        domain=domain,
+        code=norm_code,
+        name=norm_name,
+        group_type=group_type,
+        connection_status=resolved_status,
+        domain_snapshot=snapshot,
+        snapshot_captured_at=now if group_type == GroupType.PACKED_STORE else None,
+        ssc_active=bool(ssc_active),
+        language_code=language_code or "en-GB",
+        language_description=language_description or "English",
+        last_action_code="CREATE_GROUP",
+        last_action_at=now,
+        last_action_comment=action_comment,
+        created_by=actor,
+    )
+
+    record_bua_audit(
+        entity_type=AuditEntityType.GROUP,
+        entity_id=str(group.id),
+        entity_code=group.code,
+        action_code="CREATE_GROUP",
+        action_description=f"Created {group.get_group_type_display()} group '{group.name}'",
+        operator=actor,
+        domain=domain,
+        new_values={
+            "code": group.code,
+            "name": group.name,
+            "group_type": group.group_type,
+            "connection_status": group.connection_status,
+            "ssc_active": group.ssc_active,
+        },
+        comment=action_comment,
+        request=request,
+        central_event=AuditEvent.BUA_GROUP_CREATED,
+    )
+    return group
+
+
+@transaction.atomic
+def amend_business_unit_group(
+    *,
+    group: BusinessUnitGroup,
+    actor,
+    data: dict,
+    comment: str = "",
+    request=None,
+) -> BusinessUnitGroup:
+    """Amend a Business Unit Group with safeguards for posted transactions and Live uniqueness."""
+    _ensure_domain_admin_access(actor, group.domain)
+    locked_group = BusinessUnitGroup.objects.select_for_update().get(pk=group.pk)
+
+    prev = {
+        "name": locked_group.name,
+        "group_type": locked_group.group_type,
+        "language_code": locked_group.language_code,
+        "language_description": locked_group.language_description,
+        "ssc_active": locked_group.ssc_active,
+    }
+
+    if "code" in data and (data["code"] or "").strip().upper() != locked_group.code:
+        raise ValidationError({"code": "Business unit group code cannot be changed after creation."})
+
+    if "name" in data:
+        new_name = (data["name"] or "").strip()
+        if not new_name:
+            raise ValidationError({"name": "Group name cannot be blank."})
+        if (
+            new_name != locked_group.name
+            and BusinessUnitGroup.objects.filter(domain=locked_group.domain, name=new_name)
+            .exclude(pk=locked_group.pk)
+            .exists()
+        ):
+            raise ConflictError(f"A group named '{new_name}' already exists in this Domain.")
+        locked_group.name = new_name
+
+    new_type = data.get("group_type", locked_group.group_type)
+    if new_type != locked_group.group_type:
+        if new_type not in GroupType.values:
+            raise ValidationError({"group_type": "Invalid group type."})
+        child_units = list(locked_group.business_units.all())
+        if any(u.has_posted_transactions for u in child_units):
+            raise ConflictError(
+                "Cannot change group type when one or more business units contain posted transactions."
+            )
+        if new_type == GroupType.LIVE:
+            # Check for collisions with existing LIVE BUs in the same Domain
+            child_codes = [u.code for u in child_units]
+            if child_codes:
+                collisions = list(
+                    BusinessUnit.objects.filter(
+                        domain=locked_group.domain,
+                        is_live_environment=True,
+                        code__in=child_codes,
+                    )
+                    .exclude(group=locked_group)
+                    .values_list("code", flat=True)
+                )
+                if collisions:
+                    raise ConflictError(
+                        f"Cannot convert group to Live: code(s) {', '.join(collisions)} already exist in Live."
+                    )
+        locked_group.group_type = new_type
+        if new_type == GroupType.PACKED_STORE:
+            locked_group.domain_snapshot = locked_group.domain.build_snapshot()
+            locked_group.snapshot_captured_at = timezone.now()
+
+        # Sync child BU environment flags & isolate non-Live groups offline
+        is_live = new_type == GroupType.LIVE
+        for u in child_units:
+            u.is_live_environment = is_live
+            if not is_live:
+                u.connection_status = ConnectionStatus.OFFLINE
+            u.save(update_fields=["is_live_environment", "connection_status", "updated_at"])
+
+    if "language_code" in data:
+        locked_group.language_code = (data["language_code"] or "en-GB").strip()
+    if "language_description" in data:
+        locked_group.language_description = (data["language_description"] or "English").strip()
+    if "ssc_active" in data:
+        locked_group.ssc_active = bool(data["ssc_active"])
+
+    now = timezone.now()
+    action_comment = comment.strip() or f"Amended group {locked_group.code}"
+    locked_group.last_action_code = "AMEND_GROUP"
+    locked_group.last_action_at = now
+    locked_group.last_action_comment = action_comment
+    locked_group.save()
+
+    new_vals = {
+        "name": locked_group.name,
+        "group_type": locked_group.group_type,
+        "language_code": locked_group.language_code,
+        "language_description": locked_group.language_description,
+        "ssc_active": locked_group.ssc_active,
+    }
+    record_bua_audit(
+        entity_type=AuditEntityType.GROUP,
+        entity_id=str(locked_group.id),
+        entity_code=locked_group.code,
+        action_code="AMEND_GROUP",
+        action_description=f"Amended Business Unit Group '{locked_group.name}'",
+        operator=actor,
+        domain=locked_group.domain,
+        previous_values=prev,
+        new_values=new_vals,
+        comment=action_comment,
+        request=request,
+        central_event=AuditEvent.BUA_GROUP_AMENDED,
+    )
+    return locked_group
+
+
+def _validate_bu_placement(*, domain: Domain, group: BusinessUnitGroup, code: str, exclude_bu_id=None) -> None:
+    """Validate 100-unit capacity, group uniqueness, and Live uniqueness inside locked transaction."""
+    existing_count = BusinessUnit.objects.filter(group=group).exclude(pk=exclude_bu_id).count()
+    if existing_count >= MAX_BUSINESS_UNITS_PER_GROUP:
+        raise ConflictError(
+            f"Business unit group '{group.name}' has reached the maximum limit of {MAX_BUSINESS_UNITS_PER_GROUP} business units."
+        )
+
+    if BusinessUnit.objects.filter(group=group, code=code).exclude(pk=exclude_bu_id).exists():
+        raise ConflictError(
+            f"Business unit code '{code}' already exists in group '{group.name}'. Existing records cannot be overwritten."
+        )
+
+    if group.group_type == GroupType.LIVE:
+        if (
+            BusinessUnit.objects.filter(
+                domain=domain,
+                is_live_environment=True,
+                code=code,
+            )
+            .exclude(pk=exclude_bu_id)
+            .exists()
+        ):
+            raise ConflictError(
+                f"Business unit code '{code}' already exists in the Live environment of this Domain."
+            )
+
+
+@transaction.atomic
+def create_business_unit(
+    *,
+    group: BusinessUnitGroup,
+    code: str,
+    name: str,
+    description: str = "",
+    actor,
+    language_code: str = "en-GB",
+    language_description: str = "English",
+    ssc_active: bool = False,
+    comment: str = "",
+    request=None,
+) -> BusinessUnit:
+    """Create a Business Unit in DRAFT / OFFLINE state ready to enter Business Unit Setup."""
+    _ensure_domain_admin_access(actor, group.domain)
+    locked_group = BusinessUnitGroup.objects.select_for_update().select_related("domain").get(pk=group.pk)
+    domain = locked_group.domain
+
+    validated_code = validate_bu_code(code)
+    resolved_description = (description or "").strip()
+    resolved_name = (name or "").strip() or resolved_description[:150]
+    if not resolved_name:
+        raise ValidationError({"name": "Business unit name or description is required."})
+
+    _validate_bu_placement(domain=domain, group=locked_group, code=validated_code)
+
+    now = timezone.now()
+    action_comment = comment.strip() or f"Created business unit {validated_code} (Draft setup)"
+
+    bu = BusinessUnit.objects.create(
+        domain=domain,
+        group=locked_group,
+        code=validated_code,
+        name=resolved_name,
+        description=resolved_description or resolved_name,
+        is_live_environment=(locked_group.group_type == GroupType.LIVE),
+        connection_status=ConnectionStatus.OFFLINE,
+        setup_status=SetupStatus.DRAFT,
+        ssc_active=bool(ssc_active),
+        language_code=language_code or "en-GB",
+        language_description=language_description or "English",
+        last_action_code="CREATE_BU",
+        last_action_at=now,
+        last_action_comment=action_comment,
+        created_by=actor,
+    )
+
+    record_bua_audit(
+        entity_type=AuditEntityType.BUSINESS_UNIT,
+        entity_id=str(bu.id),
+        entity_code=bu.code,
+        action_code="CREATE_BU",
+        action_description=f"Created business unit {bu.code} ({bu.name}) in group '{locked_group.name}'",
+        operator=actor,
+        domain=domain,
+        new_values={
+            "code": bu.code,
+            "name": bu.name,
+            "description": bu.description,
+            "group_id": str(locked_group.id),
+            "group_type": locked_group.group_type,
+            "setup_status": bu.setup_status,
+            "connection_status": bu.connection_status,
+        },
+        comment=action_comment,
+        request=request,
+        central_event=AuditEvent.BUA_UNIT_CREATED,
+    )
+    return bu
+
+
+@transaction.atomic
+def amend_business_unit(
+    *,
+    bu: BusinessUnit,
+    actor,
+    data: dict,
+    comment: str = "",
+    request=None,
+) -> BusinessUnit:
+    """Amend a Business Unit with code immutability, transaction safeguards, and audit logging."""
+    _ensure_domain_admin_access(actor, bu.domain)
+    locked_bu = BusinessUnit.objects.select_for_update().select_related("group", "domain").get(pk=bu.pk)
+
+    if "code" in data and normalize_bu_code(data["code"]) != locked_bu.code:
+        raise ValidationError({"code": "Business unit code is immutable after creation."})
+
+    if "setup_status" in data and data["setup_status"] == SetupStatus.READY and locked_bu.setup_status != SetupStatus.READY:
+        raise ValidationError(
+            {
+                "setup_status": (
+                    "Business units cannot be marked Ready directly from Phase 2 Header amendment; "
+                    "complete Business Unit Setup & Readiness checks."
+                )
+            }
+        )
+
+    prev = {
+        "name": locked_bu.name,
+        "description": locked_bu.description,
+        "group_id": str(locked_bu.group_id),
+        "language_code": locked_bu.language_code,
+        "language_description": locked_bu.language_description,
+        "ssc_active": locked_bu.ssc_active,
+        "setup_status": locked_bu.setup_status,
+    }
+
+    if "group_id" in data and str(data["group_id"]) != str(locked_bu.group_id):
+        dest_group = (
+            BusinessUnitGroup.objects.select_for_update()
+            .filter(id=data["group_id"], domain=locked_bu.domain)
+            .first()
+        )
+        if dest_group is None:
+            raise ValidationError({"group_id": "Destination group must belong to the same Domain."})
+        if locked_bu.has_posted_transactions and dest_group.group_type != locked_bu.group.group_type:
+            raise ConflictError(
+                "Cannot move a business unit with posted financial/operational transactions to a different group type."
+            )
+        _validate_bu_placement(
+            domain=locked_bu.domain,
+            group=dest_group,
+            code=locked_bu.code,
+            exclude_bu_id=locked_bu.id,
+        )
+        locked_bu.group = dest_group
+        locked_bu.is_live_environment = dest_group.group_type == GroupType.LIVE
+        if not locked_bu.is_live_environment:
+            locked_bu.connection_status = ConnectionStatus.OFFLINE
+
+    if "name" in data:
+        new_name = (data["name"] or "").strip()
+        if not new_name:
+            raise ValidationError({"name": "Business unit name cannot be blank."})
+        locked_bu.name = new_name
+
+    if "description" in data:
+        locked_bu.description = (data["description"] or "").strip()
+    if "language_code" in data:
+        locked_bu.language_code = (data["language_code"] or "en-GB").strip()
+    if "language_description" in data:
+        locked_bu.language_description = (data["language_description"] or "English").strip()
+    if "ssc_active" in data:
+        locked_bu.ssc_active = bool(data["ssc_active"])
+    if "setup_status" in data and data["setup_status"] in (SetupStatus.DRAFT, SetupStatus.INCOMPLETE):
+        locked_bu.setup_status = data["setup_status"]
+
+    now = timezone.now()
+    action_comment = comment.strip() or f"Amended business unit {locked_bu.code}"
+    locked_bu.last_action_code = "AMEND_BU"
+    locked_bu.last_action_at = now
+    locked_bu.last_action_comment = action_comment
+    locked_bu.save()
+
+    new_vals = {
+        "name": locked_bu.name,
+        "description": locked_bu.description,
+        "group_id": str(locked_bu.group_id),
+        "language_code": locked_bu.language_code,
+        "language_description": locked_bu.language_description,
+        "ssc_active": locked_bu.ssc_active,
+        "setup_status": locked_bu.setup_status,
+    }
+    record_bua_audit(
+        entity_type=AuditEntityType.BUSINESS_UNIT,
+        entity_id=str(locked_bu.id),
+        entity_code=locked_bu.code,
+        action_code="AMEND_BU",
+        action_description=f"Amended business unit {locked_bu.code} ({locked_bu.name})",
+        operator=actor,
+        domain=locked_bu.domain,
+        previous_values=prev,
+        new_values=new_vals,
+        comment=action_comment,
+        request=request,
+        central_event=AuditEvent.BUA_UNIT_AMENDED,
+    )
+    return locked_bu
+
+
+@transaction.atomic
+def copy_business_unit(
+    *,
+    source_bu: BusinessUnit,
+    destination_group: BusinessUnitGroup,
+    new_code: str,
+    new_name: str,
+    new_description: str = "",
+    copy_configuration: bool = True,
+    copy_transaction_data: bool = False,
+    actor,
+    comment: str = "",
+    request=None,
+) -> BusinessUnit:
+    """Controlled Business Unit copy separating configuration copy from transaction data copy."""
+    _ensure_domain_admin_access(actor, source_bu.domain)
+    if source_bu.domain_id != destination_group.domain_id:
+        raise PermissionDenied("Cannot copy a business unit into a different organization's Domain.")
+
+    locked_dest_group = (
+        BusinessUnitGroup.objects.select_for_update()
+        .select_related("domain")
+        .get(pk=destination_group.pk)
+    )
+    domain = locked_dest_group.domain
+    validated_code = validate_bu_code(new_code)
+    resolved_name = (new_name or "").strip() or (new_description or "").strip()[:150]
+    if not resolved_name:
+        raise ValidationError({"new_name": "New business unit name or description is required."})
+
+    _validate_bu_placement(domain=domain, group=locked_dest_group, code=validated_code)
+
+    now = timezone.now()
+    is_store_dest = locked_dest_group.group_type in (GroupType.STORE, GroupType.PACKED_STORE)
+    if locked_dest_group.group_type == GroupType.PACKED_STORE:
+        locked_dest_group.domain_snapshot = domain.build_snapshot()
+        locked_dest_group.snapshot_captured_at = now
+        locked_dest_group.save(update_fields=["domain_snapshot", "snapshot_captured_at", "updated_at"])
+
+    copied_tx_flag = bool(copy_transaction_data and source_bu.has_posted_transactions)
+    action_comment = (
+        comment.strip()
+        or f"Copied from {source_bu.code} ({source_bu.group.code}) -> {validated_code} ({locked_dest_group.code})"
+    )
+
+    copy_meta = {
+        "source_bu_id": str(source_bu.id),
+        "source_code": source_bu.code,
+        "source_group_id": str(source_bu.group_id),
+        "source_group_type": source_bu.group.group_type,
+        "copy_configuration": bool(copy_configuration),
+        "copy_transaction_data": bool(copy_transaction_data),
+        "transaction_data_copied": copied_tx_flag,
+        "copied_by": getattr(actor, "email", ""),
+        "copied_at": now.isoformat(),
+    }
+
+    new_bu = BusinessUnit.objects.create(
+        domain=domain,
+        group=locked_dest_group,
+        code=validated_code,
+        name=resolved_name,
+        description=(new_description or "").strip() or resolved_name,
+        is_live_environment=(locked_dest_group.group_type == GroupType.LIVE),
+        # Store / Packed Store and fresh copies always start Offline to enforce isolation/review
+        connection_status=ConnectionStatus.OFFLINE,
+        setup_status=(
+            source_bu.setup_status
+            if (copy_configuration and source_bu.setup_status != SetupStatus.READY)
+            else (SetupStatus.INCOMPLETE if copy_configuration else SetupStatus.DRAFT)
+        ),
+        sync_required=is_store_dest,
+        sync_reason=(
+            f"Copied into {locked_dest_group.get_group_type_display()}; synchronize before promotion"
+            if is_store_dest
+            else ""
+        ),
+        has_posted_transactions=copied_tx_flag,
+        ssc_active=(source_bu.ssc_active if copy_configuration else False),
+        ssc_connectivity_status=(
+            ConnectivityStatus.CONFIGURED_DISCONNECTED
+            if (copy_configuration and source_bu.ssc_active)
+            else ConnectivityStatus.NOT_CONFIGURED
+        ),
+        data_access_group=(source_bu.data_access_group if copy_configuration else None),
+        language_code=(source_bu.language_code if copy_configuration else "en-GB"),
+        language_description=(source_bu.language_description if copy_configuration else "English"),
+        copied_from=source_bu,
+        copy_metadata=copy_meta,
+        last_action_code="COPY_BU",
+        last_action_at=now,
+        last_action_comment=action_comment,
+        created_by=actor,
+    )
+
+    record_bua_audit(
+        entity_type=AuditEntityType.BUSINESS_UNIT,
+        entity_id=str(new_bu.id),
+        entity_code=new_bu.code,
+        action_code="COPY_BU",
+        action_description=(
+            f"Copied business unit {source_bu.code} to {new_bu.code} in {locked_dest_group.get_group_type_display()} "
+            f"group '{locked_dest_group.name}'"
+        ),
+        operator=actor,
+        domain=domain,
+        previous_values={"source_bu_id": str(source_bu.id), "source_code": source_bu.code},
+        new_values={
+            "new_bu_id": str(new_bu.id),
+            "new_code": new_bu.code,
+            "destination_group_id": str(locked_dest_group.id),
+            "destination_group_type": locked_dest_group.group_type,
+            "copy_configuration": bool(copy_configuration),
+            "copy_transaction_data": bool(copy_transaction_data),
+        },
+        comment=action_comment,
+        request=request,
+        central_event=AuditEvent.BUA_UNIT_COPIED,
+    )
+    return new_bu
