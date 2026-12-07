@@ -760,3 +760,282 @@ class BUAPhase2Tests(TestCase):
                 ).status_code,
                 403,
             )
+
+
+class BUAPhase3Tests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.org = ClientOrganization.objects.create(
+            name="Acme Corp", code="acme", contact_email="ops@acme.test"
+        )
+        self.domain = get_or_create_domain_for_organization(self.org)
+        self.admin = User.objects.create_user(
+            email="admin@acme.test",
+            password="secret-pass-123",
+            first_name="Ada",
+            last_name="Admin",
+            role=Role.ADMIN,
+            organization=self.org,
+        )
+        self.auditor = User.objects.create_user(
+            email="auditor@acme.test",
+            password="secret-pass-123",
+            first_name="Aud",
+            last_name="Itor",
+            role=Role.AUDITOR,
+            organization=self.org,
+        )
+        self.live_grp = BusinessUnitGroup.objects.create(
+            domain=self.domain,
+            code="LIVE-1",
+            name="Live Group",
+            group_type=GroupType.LIVE,
+            connection_status=ConnectionStatus.ONLINE,
+        )
+        self.store_grp = BusinessUnitGroup.objects.create(
+            domain=self.domain,
+            code="ARC-1",
+            name="Archive Group",
+            group_type=GroupType.STORE,
+            connection_status=ConnectionStatus.OFFLINE,
+        )
+        self.bu_live = BusinessUnit.objects.create(
+            domain=self.domain,
+            group=self.live_grp,
+            code="FIN",
+            name="Finance Live",
+        )
+        self.bu_live_2 = BusinessUnit.objects.create(
+            domain=self.domain,
+            group=self.live_grp,
+            code="OPS",
+            name="Operations Live",
+        )
+        self.bu_archive = BusinessUnit.objects.create(
+            domain=self.domain,
+            group=self.store_grp,
+            code="ARC",
+            name="Finance Archive",
+        )
+        BusinessUnitUserAccess.objects.create(
+            business_unit=self.bu_live, user=self.auditor, read_only=True
+        )
+
+    def test_save_reload_general_entries_space_separator_and_previews(self):
+        self.client.force_authenticate(user=self.admin)
+
+        resp = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+            {
+                "header": {"name": "Finance HQ Setup", "description": "Primary ledger"},
+                "general_entries": {
+                    "pivot_currency": 2,
+                    "primary_budget_ledger": "B",
+                    "purchase_commitment_ledger": "C",
+                    "expected_revenue_ledger": "D",
+                    "max_periods": 13,
+                    "form_background_color": "#EEF6FC",
+                    "allow_duplicate_coa_names": True,
+                    "allow_duplicate_customer_names": False,
+                    "allow_duplicate_supplier_names": True,
+                    "decimal_separator": ".",
+                    "thousand_separator": " ",
+                    "order_fulfilment_decimal_places": 3,
+                    "date_format": "ORIENTAL",
+                    "month_format": "ALPHABETICAL",
+                    "date_separator": "-",
+                    "payment_drive_path": "\\\\fileserver\\erp\\payments",
+                },
+                "comment": "Configured General Entries",
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.data)
+        ge = resp.data["general_entries"]
+        self.assertEqual(ge["pivot_currency"], 2)
+        self.assertEqual(ge["thousand_separator"], " ")
+        self.assertEqual(ge["previews"]["sample_number"], "1 234 567.891")
+        self.assertEqual(ge["previews"]["sample_date"], "2026-Mar-05")
+        self.assertEqual(ge["payment_drive_warnings"], [])
+        self.assertEqual(resp.data["header"]["setup_status"], "INCOMPLETE")
+
+        # Non-admin user cannot view Payment Drive filesystem path
+        self.client.force_authenticate(user=self.auditor)
+        aud_resp = self.client.get(f"/api/v1/bua/business-units/{self.bu_live.id}/setup/")
+        self.assertEqual(aud_resp.status_code, 200)
+        self.assertTrue(aud_resp.data["general_entries"]["payment_drive_restricted"])
+        self.assertIsNone(aud_resp.data["general_entries"]["payment_drive_path"])
+
+    def test_pivot_currency_and_budget_ledger_rules(self):
+        from bua.models import BusinessUnitConfig
+
+        self.client.force_authenticate(user=self.admin)
+
+        # Value 4 / 5 cannot be pivot
+        for bad_pivot in (4, 5, 3):
+            r = self.client.patch(
+                f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+                {"general_entries": {"pivot_currency": bad_pivot}},
+                format="json",
+            )
+            self.assertEqual(r.status_code, 400, f"Pivot {bad_pivot} should be rejected")
+
+        # When Value 3 is SECOND_BASE, pivot=3 is allowed and pivot=2 is rejected
+        cfg = BusinessUnitConfig.objects.get(business_unit=self.bu_live)
+        cfg.v3_value_type = "SECOND_BASE"
+        cfg.save()
+
+        r_p3 = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+            {"general_entries": {"pivot_currency": 3}},
+            format="json",
+        )
+        self.assertEqual(r_p3.status_code, 200)
+
+        r_p2_bad = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+            {"general_entries": {"pivot_currency": 2}},
+            format="json",
+        )
+        self.assertEqual(r_p2_bad.status_code, 400)
+
+        # Reporting Currency Value 3 cannot be pivot
+        cfg.v3_value_type = "REPORTING"
+        cfg.pivot_currency = 1
+        cfg.save()
+        r_rep = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+            {"general_entries": {"pivot_currency": 3}},
+            format="json",
+        )
+        self.assertEqual(r_rep.status_code, 400)
+
+        # Purchase Commitment / Expected Revenue cannot equal Primary Budget Ledger
+        r_comm = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+            {
+                "general_entries": {
+                    "primary_budget_ledger": "B",
+                    "purchase_commitment_ledger": "B",
+                }
+            },
+            format="json",
+        )
+        self.assertEqual(r_comm.status_code, 400)
+
+        r_rev = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+            {
+                "general_entries": {
+                    "primary_budget_ledger": "B",
+                    "expected_revenue_ledger": "B",
+                }
+            },
+            format="json",
+        )
+        self.assertEqual(r_rev.status_code, 400)
+
+    def test_financial_calendar_precedence_and_decimal_reduction_guard(self):
+        self.client.force_authenticate(user=self.admin)
+
+        # Create active financial calendar with 52 weekly periods
+        cal_resp = self.client.post(
+            "/api/v1/bua/calendars/",
+            {
+                "code": "WK2026",
+                "name": "Weekly 2026",
+                "fiscal_year": 2026,
+                "period_count": 52,
+                "is_active": True,
+            },
+            format="json",
+        )
+        self.assertEqual(cal_resp.status_code, 201)
+
+        r_link = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+            {
+                "general_entries": {
+                    "financial_calendar_id": cal_resp.data["id"],
+                    "max_periods": 12,
+                    "order_fulfilment_decimal_places": 3,
+                }
+            },
+            format="json",
+        )
+        self.assertEqual(r_link.status_code, 200)
+        self.assertTrue(r_link.data["general_entries"]["calendar_override_active"])
+        self.assertEqual(r_link.data["general_entries"]["effective_max_periods"], 52)
+
+        # Once transactions exist, reducing decimal places from 3 -> 2 is blocked (409)
+        self.bu_live.has_posted_transactions = True
+        self.bu_live.save(update_fields=["has_posted_transactions"])
+
+        r_reduce = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+            {"general_entries": {"order_fulfilment_decimal_places": 2}},
+            format="json",
+        )
+        self.assertEqual(r_reduce.status_code, 409)
+
+        # Increasing 3 -> 4 is allowed
+        r_inc = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+            {"general_entries": {"order_fulfilment_decimal_places": 4}},
+            format="json",
+        )
+        self.assertEqual(r_inc.status_code, 200)
+
+    def test_archiving_restrictions_and_payment_drive_validation(self):
+        from bua.models import BusinessUnitConfig
+
+        self.client.force_authenticate(user=self.admin)
+
+        # Link bu_live -> bu_archive
+        r_arc = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+            {"general_entries": {"archive_to_bu_id": str(self.bu_archive.id)}},
+            format="json",
+        )
+        self.assertEqual(r_arc.status_code, 200)
+        self.assertEqual(r_arc.data["general_entries"]["archive_to_bu_code"], "ARC")
+
+        # Archive BU reports archive_from_bu_code == FIN
+        arc_get = self.client.get(f"/api/v1/bua/business-units/{self.bu_archive.id}/setup/")
+        self.assertEqual(arc_get.data["general_entries"]["archive_from_bu_code"], "FIN")
+
+        # Cannot manually modify data_archived
+        r_manual = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+            {"general_entries": {"data_archived": True}},
+            format="json",
+        )
+        self.assertEqual(r_manual.status_code, 400)
+
+        # Once system marks data_archived=True, archive pairing cannot be changed (409)
+        cfg = BusinessUnitConfig.objects.get(business_unit=self.bu_live)
+        cfg.data_archived = True
+        cfg.save()
+
+        r_change_arc = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/setup/",
+            {"general_entries": {"archive_to_bu_id": None}},
+            format="json",
+        )
+        self.assertEqual(r_change_arc.status_code, 409)
+
+        # Payment drive rejects path traversal and warns on local path
+        r_trav = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live_2.id}/setup/",
+            {"general_entries": {"payment_drive_path": "/mnt/erp/../secret"}},
+            format="json",
+        )
+        self.assertEqual(r_trav.status_code, 400)
+
+        r_local = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu_live_2.id}/setup/",
+            {"general_entries": {"payment_drive_path": "C:\\payments"}},
+            format="json",
+        )
+        self.assertEqual(r_local.status_code, 200)
+        self.assertTrue(len(r_local.data["warnings"]) >= 1)

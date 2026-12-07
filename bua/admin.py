@@ -3,11 +3,13 @@ from django.contrib import admin
 from .models import (
     BUAAuditLog,
     BusinessUnit,
+    BusinessUnitConfig,
     BusinessUnitGroup,
     BusinessUnitUserAccess,
     DataAccessGroup,
     DataAccessGroupMember,
     Domain,
+    FinancialCalendar,
     OperatorSession,
 )
 
@@ -43,6 +45,8 @@ class DataAccessGroupAdmin(admin.ModelAdmin):
 
 admin.site.register(DataAccessGroupMember)
 admin.site.register(BusinessUnitUserAccess)
+admin.site.register(FinancialCalendar)
+admin.site.register(BusinessUnitConfig)
 
 
 @admin.register(OperatorSession)

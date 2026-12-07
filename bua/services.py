@@ -10,7 +10,8 @@ Reusable backend services for Business Unit Administration:
 """
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable
 
 from django.conf import settings
@@ -27,15 +28,21 @@ from .models import (
     AuditResult,
     BUAAuditLog,
     BusinessUnit,
+    BusinessUnitConfig,
     BusinessUnitGroup,
     ConnectionStatus,
     ConnectivityStatus,
+    DataAccessGroup,
+    DateFormatChoice,
     Domain,
+    FinancialCalendar,
     GroupType,
     MAX_BUSINESS_UNITS_PER_GROUP,
+    MonthFormatChoice,
     OperatorSession,
     SessionScope,
     SetupStatus,
+    evaluate_payment_drive,
     normalize_bu_code,
     validate_bu_code,
 )
@@ -1047,6 +1054,34 @@ def copy_business_unit(
         created_by=actor,
     )
 
+    if copy_configuration:
+        src_cfg = BusinessUnitConfig.objects.filter(business_unit=source_bu).first()
+        if src_cfg is not None:
+            dest_cfg, _ = BusinessUnitConfig.objects.get_or_create(business_unit=new_bu)
+            for attr in (
+                "pivot_currency",
+                "v2_post_rule",
+                "v3_value_type",
+                "primary_budget_ledger",
+                "purchase_commitment_ledger",
+                "expected_revenue_ledger",
+                "financial_calendar",
+                "max_periods",
+                "form_background_color",
+                "allow_duplicate_coa_names",
+                "allow_duplicate_customer_names",
+                "allow_duplicate_supplier_names",
+                "decimal_separator",
+                "thousand_separator",
+                "order_fulfilment_decimal_places",
+                "date_format",
+                "month_format",
+                "date_separator",
+                "payment_drive_path",
+            ):
+                setattr(dest_cfg, attr, getattr(src_cfg, attr))
+            dest_cfg.save()
+
     record_bua_audit(
         entity_type=AuditEntityType.BUSINESS_UNIT,
         entity_id=str(new_bu.id),
@@ -1072,3 +1107,275 @@ def copy_business_unit(
         central_event=AuditEvent.BUA_UNIT_COPIED,
     )
     return new_bu
+
+
+# ── Phase 3: General Entries Setup, Formatting & Archiving Safeguards ────────
+
+
+MONTH_ABBR = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def get_or_create_bu_config(bu: BusinessUnit) -> BusinessUnitConfig:
+    config, _ = BusinessUnitConfig.objects.select_related("financial_calendar", "archive_to_bu").get_or_create(
+        business_unit=bu
+    )
+    return config
+
+
+def format_bu_number(
+    amount: Decimal | str | int,
+    config: BusinessUnitConfig,
+    decimal_places: int | None = None,
+) -> str:
+    """Format a numeric amount deterministically using the BU's decimal/thousand separators."""
+    places = config.order_fulfilment_decimal_places if decimal_places is None else int(decimal_places)
+    dec = Decimal(str(amount))
+    quant = Decimal(1) if places == 0 else Decimal(10) ** (-places)
+    rounded = dec.quantize(quant, rounding=ROUND_HALF_UP)
+
+    sign = "-" if rounded < 0 else ""
+    abs_str = f"{abs(rounded):f}"
+    if "." in abs_str:
+        int_part, frac_part = abs_str.split(".", 1)
+    else:
+        int_part, frac_part = abs_str, ""
+
+    # Insert thousand separator every 3 digits from right
+    grouped = []
+    while len(int_part) > 3:
+        grouped.append(int_part[-3:])
+        int_part = int_part[:-3]
+    grouped.append(int_part)
+    int_formatted = config.thousand_separator.join(reversed(grouped))
+
+    if places > 0:
+        return f"{sign}{int_formatted}{config.decimal_separator}{frac_part[:places].ljust(places, '0')}"
+    return f"{sign}{int_formatted}"
+
+
+def format_bu_date(value: date | datetime, config: BusinessUnitConfig) -> str:
+    """Format a date consistently using the BU's Date Format, Month Format, and Separator."""
+    d = value.date() if isinstance(value, datetime) else value
+    day = f"{d.day:02d}"
+    year = f"{d.year:04d}"
+    month = MONTH_ABBR[d.month - 1] if config.month_format == MonthFormatChoice.ALPHABETICAL else f"{d.month:02d}"
+    sep = config.date_separator
+
+    if config.date_format == DateFormatChoice.AMERICAN:
+        return f"{month}{sep}{day}{sep}{year}"
+    if config.date_format == DateFormatChoice.ORIENTAL:
+        return f"{year}{sep}{month}{sep}{day}"
+    return f"{day}{sep}{month}{sep}{year}"
+
+
+def _config_snapshot(bu: BusinessUnit, cfg: BusinessUnitConfig) -> dict:
+    return {
+        "name": bu.name,
+        "description": bu.description,
+        "pivot_currency": cfg.pivot_currency,
+        "data_access_group_id": str(bu.data_access_group_id) if bu.data_access_group_id else None,
+        "primary_budget_ledger": cfg.primary_budget_ledger,
+        "purchase_commitment_ledger": cfg.purchase_commitment_ledger,
+        "expected_revenue_ledger": cfg.expected_revenue_ledger,
+        "financial_calendar_id": str(cfg.financial_calendar_id) if cfg.financial_calendar_id else None,
+        "max_periods": cfg.max_periods,
+        "form_background_color": cfg.form_background_color,
+        "allow_duplicate_coa_names": cfg.allow_duplicate_coa_names,
+        "allow_duplicate_customer_names": cfg.allow_duplicate_customer_names,
+        "allow_duplicate_supplier_names": cfg.allow_duplicate_supplier_names,
+        "decimal_separator": cfg.decimal_separator,
+        "thousand_separator": cfg.thousand_separator,
+        "order_fulfilment_decimal_places": cfg.order_fulfilment_decimal_places,
+        "date_format": cfg.date_format,
+        "month_format": cfg.month_format,
+        "date_separator": cfg.date_separator,
+        "archive_to_bu_id": str(cfg.archive_to_bu_id) if cfg.archive_to_bu_id else None,
+        "payment_drive_path": cfg.payment_drive_path,
+    }
+
+
+def apply_general_entries_changes(
+    *,
+    bu: BusinessUnit,
+    config: BusinessUnitConfig,
+    general_data: dict,
+) -> list[str]:
+    """Apply General Entries fields onto BusinessUnitConfig (and BU.data_access_group) and validate."""
+    if "data_archived" in general_data:
+        raise ValidationError(
+            {"data_archived": "Data Archived is system-controlled and cannot be manually amended."}
+        )
+
+    if "order_fulfilment_decimal_places" in general_data:
+        new_dp = int(general_data["order_fulfilment_decimal_places"])
+        if bu.has_posted_transactions and new_dp < config.order_fulfilment_decimal_places:
+            raise ConflictError(
+                "Reducing Order Fulfilment decimal places is not allowed after financial/order transactions have been posted."
+            )
+        config.order_fulfilment_decimal_places = new_dp
+
+    if "archive_to_bu_id" in general_data:
+        new_archive_id = general_data["archive_to_bu_id"]
+        old_archive_id = str(config.archive_to_bu_id) if config.archive_to_bu_id else None
+        normalized_new = str(new_archive_id) if new_archive_id else None
+        if normalized_new != old_archive_id:
+            if config.data_archived:
+                raise ConflictError(
+                    "Archive From/To relationship cannot be changed after archiving has been performed."
+                )
+            source_link = getattr(bu, "archive_source_config", None)
+            if source_link and source_link.data_archived:
+                raise ConflictError(
+                    "Archive From/To relationship cannot be changed after archiving has been performed."
+                )
+            if normalized_new:
+                target_bu = BusinessUnit.objects.filter(id=normalized_new, domain=bu.domain).first()
+                if target_bu is None:
+                    raise ValidationError({"archive_to_bu_id": "Archive business unit must belong to the same Domain."})
+                config.archive_to_bu = target_bu
+            else:
+                config.archive_to_bu = None
+
+    if "data_access_group_id" in general_data:
+        dag_id = general_data["data_access_group_id"]
+        if dag_id:
+            dag = DataAccessGroup.objects.filter(id=dag_id, domain=bu.domain).first()
+            if dag is None:
+                raise ValidationError({"data_access_group_id": "Data Access Group must belong to the same Domain."})
+            bu.data_access_group = dag
+        else:
+            bu.data_access_group = None
+
+    if "financial_calendar_id" in general_data:
+        cal_id = general_data["financial_calendar_id"]
+        if cal_id:
+            cal = FinancialCalendar.objects.filter(id=cal_id, domain=bu.domain).first()
+            if cal is None:
+                raise ValidationError({"financial_calendar_id": "Financial calendar must belong to the same Domain."})
+            config.financial_calendar = cal
+        else:
+            config.financial_calendar = None
+
+    direct_fields = (
+        "pivot_currency",
+        "primary_budget_ledger",
+        "purchase_commitment_ledger",
+        "expected_revenue_ledger",
+        "max_periods",
+        "form_background_color",
+        "allow_duplicate_coa_names",
+        "allow_duplicate_customer_names",
+        "allow_duplicate_supplier_names",
+        "decimal_separator",
+        "thousand_separator",
+        "date_format",
+        "month_format",
+        "date_separator",
+        "payment_drive_path",
+    )
+    for field in direct_fields:
+        if field in general_data:
+            setattr(config, field, general_data[field])
+
+    config.full_clean()
+    return evaluate_payment_drive(config.payment_drive_path)
+
+
+@transaction.atomic
+def update_business_unit_setup(
+    *,
+    bu: BusinessUnit,
+    actor,
+    header_data: dict | None = None,
+    general_data: dict | None = None,
+    comment: str = "",
+    request=None,
+) -> tuple[BusinessUnit, BusinessUnitConfig, list[str]]:
+    """Persist validated Business Unit Setup (Header + General Entries) with full audit diff."""
+    _ensure_domain_admin_access(actor, bu.domain)
+    locked_bu = BusinessUnit.objects.select_for_update().select_related("domain", "group").get(pk=bu.pk)
+    config = get_or_create_bu_config(locked_bu)
+    prev_snapshot = _config_snapshot(locked_bu, config)
+
+    header_data = dict(header_data or {})
+    general_data = dict(general_data or {})
+
+    if "code" in header_data and normalize_bu_code(header_data["code"]) != locked_bu.code:
+        raise ValidationError({"code": "Business unit code is immutable after creation."})
+
+    if "setup_status" in header_data:
+        requested_status = header_data["setup_status"]
+        if requested_status == SetupStatus.READY and locked_bu.setup_status != SetupStatus.READY:
+            raise ValidationError(
+                {"setup_status": "Business unit cannot be marked Ready until all Phase 7 setup dependencies are met."}
+            )
+        if requested_status in (SetupStatus.DRAFT, SetupStatus.INCOMPLETE):
+            locked_bu.setup_status = requested_status
+
+    if "name" in header_data:
+        new_name = (header_data["name"] or "").strip()
+        if not new_name:
+            raise ValidationError({"name": "Business unit name cannot be blank."})
+        locked_bu.name = new_name
+    if "description" in header_data:
+        locked_bu.description = (header_data["description"] or "").strip()
+    if "language_code" in header_data:
+        locked_bu.language_code = (header_data["language_code"] or "en-GB").strip()
+    if "language_description" in header_data:
+        locked_bu.language_description = (header_data["language_description"] or "English").strip()
+    if "ssc_active" in header_data:
+        locked_bu.ssc_active = bool(header_data["ssc_active"])
+
+    if "group_id" in header_data and str(header_data["group_id"]) != str(locked_bu.group_id):
+        dest_group = (
+            BusinessUnitGroup.objects.select_for_update()
+            .filter(id=header_data["group_id"], domain=locked_bu.domain)
+            .first()
+        )
+        if dest_group is None:
+            raise ValidationError({"group_id": "Destination group must belong to the same Domain."})
+        if locked_bu.has_posted_transactions and dest_group.group_type != locked_bu.group.group_type:
+            raise ConflictError(
+                "Cannot move a business unit with posted transactions to a different group type."
+            )
+        _validate_bu_placement(
+            domain=locked_bu.domain,
+            group=dest_group,
+            code=locked_bu.code,
+            exclude_bu_id=locked_bu.id,
+        )
+        locked_bu.group = dest_group
+        locked_bu.is_live_environment = dest_group.group_type == GroupType.LIVE
+        if not locked_bu.is_live_environment:
+            locked_bu.connection_status = ConnectionStatus.OFFLINE
+
+    warnings = apply_general_entries_changes(bu=locked_bu, config=config, general_data=general_data)
+    if locked_bu.setup_status == SetupStatus.DRAFT and general_data:
+        locked_bu.setup_status = SetupStatus.INCOMPLETE
+
+    now = timezone.now()
+    action_comment = comment.strip() or f"Updated Business Unit Setup for {locked_bu.code}"
+    locked_bu.last_action_code = "SETUP_GENERAL"
+    locked_bu.last_action_at = now
+    locked_bu.last_action_comment = action_comment
+    locked_bu.save()
+
+    config.config_version += 1
+    config.save()
+
+    new_snapshot = _config_snapshot(locked_bu, config)
+    record_bua_audit(
+        entity_type=AuditEntityType.BUSINESS_UNIT,
+        entity_id=str(locked_bu.id),
+        entity_code=locked_bu.code,
+        action_code="SETUP_GENERAL",
+        action_description=f"Updated Header & General Entries setup for {locked_bu.code}",
+        operator=actor,
+        domain=locked_bu.domain,
+        previous_values=prev_snapshot,
+        new_values=new_snapshot,
+        comment=action_comment,
+        request=request,
+        central_event=AuditEvent.BUA_SETUP_UPDATED,
+    )
+    return locked_bu, config, warnings

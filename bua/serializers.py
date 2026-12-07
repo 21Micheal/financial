@@ -6,15 +6,22 @@ from rest_framework import serializers
 
 from .models import (
     BUAAuditLog,
+    BUDGET_LEDGER_CHOICES,
     BusinessUnit,
+    BusinessUnitConfig,
     BusinessUnitGroup,
     ConnectionStatus,
+    DateFormatChoice,
     Domain,
+    FinancialCalendar,
     GroupType,
     MAX_BUSINESS_UNITS_PER_GROUP,
+    MonthFormatChoice,
     SetupStatus,
     validate_bu_code,
 )
+from .permissions import is_bua_admin
+from .services import evaluate_payment_drive, format_bu_date, format_bu_number
 
 
 def _format_action_datetime(dt):
@@ -457,3 +464,108 @@ class BusinessUnitDetailSerializer(BusinessUnitNodeSerializer):
             and obj.setup_status == SetupStatus.READY
             and obj.connection_status == ConnectionStatus.ONLINE
         )
+
+
+# ── Phase 3 Serializers ──────────────────────────────────────────────────────
+
+
+class FinancialCalendarSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = FinancialCalendar
+        fields = [
+            "id",
+            "domain_id",
+            "code",
+            "name",
+            "fiscal_year",
+            "period_count",
+            "is_active",
+        ]
+        read_only_fields = ["id", "domain_id"]
+
+
+class FinancialCalendarCreateSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField(required=False, allow_null=True)
+    code = serializers.CharField(max_length=20)
+    name = serializers.CharField(max_length=150)
+    fiscal_year = serializers.IntegerField(min_value=1900, max_value=2200, default=2026)
+    period_count = serializers.IntegerField(min_value=1, max_value=999, default=12)
+    is_active = serializers.BooleanField(default=True)
+
+
+class GeneralEntriesInputSerializer(serializers.Serializer):
+    pivot_currency = serializers.IntegerField(required=False)
+    data_access_group_id = serializers.UUIDField(required=False, allow_null=True)
+    primary_budget_ledger = serializers.CharField(max_length=1, required=False, allow_blank=True)
+    purchase_commitment_ledger = serializers.CharField(max_length=1, required=False, allow_blank=True)
+    expected_revenue_ledger = serializers.CharField(max_length=1, required=False, allow_blank=True)
+    financial_calendar_id = serializers.UUIDField(required=False, allow_null=True)
+    max_periods = serializers.IntegerField(min_value=1, max_value=999, required=False)
+    form_background_color = serializers.CharField(max_length=7, required=False)
+    allow_duplicate_coa_names = serializers.BooleanField(required=False)
+    allow_duplicate_customer_names = serializers.BooleanField(required=False)
+    allow_duplicate_supplier_names = serializers.BooleanField(required=False)
+    decimal_separator = serializers.CharField(max_length=1, trim_whitespace=False, required=False)
+    thousand_separator = serializers.CharField(max_length=1, trim_whitespace=False, required=False)
+    order_fulfilment_decimal_places = serializers.IntegerField(min_value=0, max_value=5, required=False)
+    date_format = serializers.ChoiceField(choices=DateFormatChoice.choices, required=False)
+    month_format = serializers.ChoiceField(choices=MonthFormatChoice.choices, required=False)
+    date_separator = serializers.CharField(max_length=1, trim_whitespace=False, required=False)
+    archive_to_bu_id = serializers.UUIDField(required=False, allow_null=True)
+    payment_drive_path = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    # System-controlled flag: included only so explicit attempts to amend it are rejected cleanly
+    data_archived = serializers.BooleanField(required=False)
+
+
+class BusinessUnitSetupPayloadSerializer(serializers.Serializer):
+    header = BusinessUnitAmendSerializer(required=False)
+    general_entries = GeneralEntriesInputSerializer(required=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+def serialize_general_entries(bu: BusinessUnit, cfg: BusinessUnitConfig, user) -> dict:
+    from datetime import date
+
+    is_admin = is_bua_admin(user)
+    archive_source = getattr(bu, "archive_source_config", None)
+    payment_warnings = evaluate_payment_drive(cfg.payment_drive_path) if is_admin else []
+    calendar_override = bool(cfg.financial_calendar_id and cfg.financial_calendar.is_active)
+
+    return {
+        "pivot_currency": cfg.pivot_currency,
+        "v2_post_rule": cfg.v2_post_rule,
+        "v3_value_type": cfg.v3_value_type,
+        "data_access_group_id": str(bu.data_access_group_id) if bu.data_access_group_id else None,
+        "data_access_group_code": bu.data_access_group.code if bu.data_access_group_id else None,
+        "primary_budget_ledger": cfg.primary_budget_ledger,
+        "purchase_commitment_ledger": cfg.purchase_commitment_ledger,
+        "expected_revenue_ledger": cfg.expected_revenue_ledger,
+        "financial_calendar_id": str(cfg.financial_calendar_id) if cfg.financial_calendar_id else None,
+        "financial_calendar_name": cfg.financial_calendar.name if cfg.financial_calendar_id else None,
+        "max_periods": cfg.max_periods,
+        "effective_max_periods": cfg.effective_max_periods,
+        "calendar_override_active": calendar_override,
+        "form_background_color": cfg.form_background_color,
+        "allow_duplicate_coa_names": cfg.allow_duplicate_coa_names,
+        "allow_duplicate_customer_names": cfg.allow_duplicate_customer_names,
+        "allow_duplicate_supplier_names": cfg.allow_duplicate_supplier_names,
+        "decimal_separator": cfg.decimal_separator,
+        "thousand_separator": cfg.thousand_separator,
+        "order_fulfilment_decimal_places": cfg.order_fulfilment_decimal_places,
+        "date_format": cfg.date_format,
+        "month_format": cfg.month_format,
+        "date_separator": cfg.date_separator,
+        "archive_to_bu_id": str(cfg.archive_to_bu_id) if cfg.archive_to_bu_id else None,
+        "archive_to_bu_code": cfg.archive_to_bu.code if cfg.archive_to_bu_id else None,
+        "archive_from_bu_id": str(archive_source.business_unit_id) if archive_source else None,
+        "archive_from_bu_code": archive_source.business_unit.code if archive_source else None,
+        "data_archived": cfg.data_archived,
+        "payment_drive_path": cfg.payment_drive_path if is_admin else None,
+        "payment_drive_restricted": not is_admin,
+        "payment_drive_warnings": payment_warnings,
+        "config_version": cfg.config_version,
+        "previews": {
+            "sample_number": format_bu_number("1234567.89123", cfg),
+            "sample_date": format_bu_date(date(2026, 3, 5), cfg),
+        },
+    }

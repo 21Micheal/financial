@@ -352,6 +352,72 @@ export interface BUABusinessUnitDetail extends BUABusinessUnitNode {
   updated_at: string
 }
 
+export interface BUAFinancialCalendar {
+  id: string
+  domain_id: string
+  code: string
+  name: string
+  fiscal_year: number
+  period_count: number
+  is_active: boolean
+}
+
+export interface BUAGeneralEntries {
+  pivot_currency: 1 | 2 | 3
+  v2_post_rule: string
+  v3_value_type: string
+  data_access_group_id: string | null
+  data_access_group_code: string | null
+  primary_budget_ledger: string
+  purchase_commitment_ledger: string
+  expected_revenue_ledger: string
+  financial_calendar_id: string | null
+  financial_calendar_name: string | null
+  max_periods: number
+  effective_max_periods: number
+  calendar_override_active: boolean
+  form_background_color: string
+  allow_duplicate_coa_names: boolean
+  allow_duplicate_customer_names: boolean
+  allow_duplicate_supplier_names: boolean
+  decimal_separator: string
+  thousand_separator: string
+  order_fulfilment_decimal_places: number
+  date_format: 'EUROPEAN' | 'AMERICAN' | 'ORIENTAL'
+  month_format: 'NUMERICAL' | 'ALPHABETICAL'
+  date_separator: string
+  archive_to_bu_id: string | null
+  archive_to_bu_code: string | null
+  archive_from_bu_id: string | null
+  archive_from_bu_code: string | null
+  data_archived: boolean
+  payment_drive_path: string | null
+  payment_drive_restricted: boolean
+  payment_drive_warnings: string[]
+  config_version: number
+  previews: {
+    sample_number: string
+    sample_date: string
+  }
+}
+
+export interface BUASetupResponse {
+  header: BUABusinessUnitDetail
+  general_entries: BUAGeneralEntries
+  warnings?: string[]
+  reference_options: {
+    financial_calendars: BUAFinancialCalendar[]
+    data_access_groups: Array<{ id: string; code: string; name: string }>
+    archive_candidates: Array<{
+      id: string
+      code: string
+      name: string
+      group_name: string
+      group_type: BUAGroupType
+    }>
+  }
+}
+
 export const buaAPI = {
   getDashboard: (params?: {
     organization_id?: string
@@ -436,6 +502,65 @@ export const buaAPI = {
     copy_transaction_data: boolean
     comment?: string
   }) => apiClient.post<BUABusinessUnitDetail>('/bua/business-units/copy/', payload),
+
+  getSetup: (buId: string) =>
+    apiClient.get<BUASetupResponse>(`/bua/business-units/${buId}/setup/`),
+
+  saveSetup: (
+    buId: string,
+    payload: {
+      header?: Partial<{
+        group_id: string
+        name: string
+        description: string
+        language_description: string
+        ssc_active: boolean
+        setup_status: BUASetupStatus
+      }>
+      general_entries?: Partial<{
+        pivot_currency: number
+        data_access_group_id: string | null
+        primary_budget_ledger: string
+        purchase_commitment_ledger: string
+        expected_revenue_ledger: string
+        financial_calendar_id: string | null
+        max_periods: number
+        form_background_color: string
+        allow_duplicate_coa_names: boolean
+        allow_duplicate_customer_names: boolean
+        allow_duplicate_supplier_names: boolean
+        decimal_separator: string
+        thousand_separator: string
+        order_fulfilment_decimal_places: number
+        date_format: 'EUROPEAN' | 'AMERICAN' | 'ORIENTAL'
+        month_format: 'NUMERICAL' | 'ALPHABETICAL'
+        date_separator: string
+        archive_to_bu_id: string | null
+        payment_drive_path: string
+      }>
+      comment?: string
+    },
+  ) => apiClient.patch<BUASetupResponse>(`/bua/business-units/${buId}/setup/`, payload),
+
+  validateSetup: (buId: string, payload: Record<string, unknown>) =>
+    apiClient.post<{ valid: boolean; warnings?: string[]; effective_max_periods?: number }>(
+      `/bua/business-units/${buId}/setup/validate/`,
+      payload,
+    ),
+
+  listCalendars: (organizationId?: string) =>
+    apiClient.get<{ results: BUAFinancialCalendar[] }>('/bua/calendars/', {
+      params: organizationId ? { organization_id: organizationId } : undefined,
+    }),
+
+  createCalendar: (payload: {
+    organization_id?: string
+    code: string
+    name: string
+    fiscal_year: number
+    period_count: number
+    is_active?: boolean
+  }) => apiClient.post<BUAFinancialCalendar>('/bua/calendars/', payload),
 
   heartbeat: (payload: {
     session_key: string

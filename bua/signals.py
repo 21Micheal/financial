@@ -22,3 +22,20 @@ def ensure_organization_domain(sender, instance: ClientOrganization, created: bo
                 "last_action_comment": "Auto-provisioned root Domain for organization",
             },
         )
+
+
+def ensure_business_unit_config(sender, instance, created: bool, **kwargs):
+    """Guarantee every BusinessUnit has a 1:1 BusinessUnitConfig record."""
+    from .models import BusinessUnitConfig
+
+    if created:
+        BusinessUnitConfig.objects.get_or_create(business_unit=instance)
+
+
+def connect_bua_signals():
+    from .models import BusinessUnit
+
+    post_save.connect(ensure_business_unit_config, sender=BusinessUnit, dispatch_uid="bua_ensure_config")
+
+
+connect_bua_signals()

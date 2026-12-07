@@ -20,7 +20,9 @@ from .models import (
     BUAAuditLog,
     BusinessUnit,
     BusinessUnitGroup,
+    DataAccessGroup,
     Domain,
+    FinancialCalendar,
     GroupType,
     MAX_BUSINESS_UNITS_PER_GROUP,
 )
@@ -44,10 +46,14 @@ from .serializers import (
     BusinessUnitGroupCreateSerializer,
     BusinessUnitGroupNodeSerializer,
     BusinessUnitNodeSerializer,
+    BusinessUnitSetupPayloadSerializer,
     DomainNodeSerializer,
+    FinancialCalendarCreateSerializer,
+    FinancialCalendarSerializer,
     SessionDisconnectSerializer,
     SessionHeartbeatSerializer,
     StatusTransitionSerializer,
+    serialize_general_entries,
 )
 from .services import (
     ActiveOperatorsBlockingOfflineError,
@@ -55,16 +61,19 @@ from .services import (
     ConnectionBlockedError,
     amend_business_unit,
     amend_business_unit_group,
+    apply_general_entries_changes,
     copy_business_unit,
     create_business_unit,
     create_business_unit_group,
     disconnect_operator_session,
     get_active_operator_counts,
+    get_or_create_bu_config,
     get_or_create_domain_for_organization,
     heartbeat_operator_session,
     record_bua_audit,
     sweep_stale_sessions,
     transition_connection_status,
+    update_business_unit_setup,
 )
 
 
@@ -774,3 +783,176 @@ class BusinessUnitCopyView(APIView):
 
         ctx = {"capabilities": user_capability_map(request.user)}
         return Response(BusinessUnitDetailSerializer(copied, context=ctx).data, status=status.HTTP_201_CREATED)
+
+
+# ── Phase 3 Views: Business Unit Setup (Header + General Entries) & Calendars ─
+
+
+def _setup_response_payload(bu: BusinessUnit, user) -> dict:
+    cfg = get_or_create_bu_config(bu)
+    _, _, bu_counts = get_active_operator_counts(domain_ids=[], group_ids=[], bu_ids=[bu.id])
+    ctx = {"bu_counts": bu_counts, "capabilities": user_capability_map(user)}
+
+    calendars = FinancialCalendar.objects.filter(domain=bu.domain, is_active=True).order_by("-fiscal_year", "code")
+    dags = DataAccessGroup.objects.filter(domain=bu.domain, is_active=True).order_by("code")
+    archive_candidates = (
+        BusinessUnit.objects.filter(domain=bu.domain)
+        .exclude(pk=bu.pk)
+        .select_related("group")
+        .order_by("code")
+    )
+
+    return {
+        "header": BusinessUnitDetailSerializer(bu, context=ctx).data,
+        "general_entries": serialize_general_entries(bu, cfg, user),
+        "reference_options": {
+            "financial_calendars": FinancialCalendarSerializer(calendars, many=True).data,
+            "data_access_groups": [
+                {"id": str(d.id), "code": d.code, "name": d.name} for d in dags
+            ],
+            "archive_candidates": [
+                {
+                    "id": str(c.id),
+                    "code": c.code,
+                    "name": c.name,
+                    "group_name": c.group.name,
+                    "group_type": c.group.group_type,
+                }
+                for c in archive_candidates
+            ],
+        },
+    }
+
+
+class BusinessUnitSetupView(APIView):
+    """Retrieve or update full Business Unit Setup (Header + General Entries)."""
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [IsAuthenticated(), CanViewBUADashboard()]
+        return [IsAuthenticated(), CanAdministerBUA()]
+
+    def get(self, request, bu_id):
+        bu = scope_business_units_for_user(request.user).filter(id=bu_id).first()
+        if bu is None:
+            if BusinessUnit.objects.filter(id=bu_id).exists():
+                return Response({"detail": "Not authorized to access this business unit."}, status=status.HTTP_403_FORBIDDEN)
+            return Response({"detail": "Business unit not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(_setup_response_payload(bu, request.user))
+
+    def patch(self, request, bu_id):
+        bu = scope_business_units_for_user(request.user).filter(id=bu_id).first()
+        if bu is None:
+            if BusinessUnit.objects.filter(id=bu_id).exists():
+                return Response({"detail": "Not authorized to configure this business unit."}, status=status.HTTP_403_FORBIDDEN)
+            return Response({"detail": "Business unit not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        serializer = BusinessUnitSetupPayloadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            updated_bu, _, warnings = update_business_unit_setup(
+                bu=bu,
+                actor=request.user,
+                header_data=data.get("header"),
+                general_data=data.get("general_entries"),
+                comment=data.get("comment", ""),
+                request=request,
+            )
+        except ConflictError as exc:
+            return Response({"detail": exc.message}, status=exc.status_code)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+
+        payload = _setup_response_payload(updated_bu, request.user)
+        payload["warnings"] = warnings
+        return Response(payload)
+
+    def put(self, request, bu_id):
+        return self.patch(request, bu_id)
+
+
+class BusinessUnitSetupValidateView(APIView):
+    """Dry-run validation of Business Unit Setup without persisting."""
+
+    permission_classes = [IsAuthenticated, CanAdministerBUA]
+
+    def post(self, request, bu_id):
+        bu = scope_business_units_for_user(request.user).filter(id=bu_id).first()
+        if bu is None:
+            return Response({"detail": "Business unit not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        serializer = BusinessUnitSetupPayloadSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response({"valid": False, "errors": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+        cfg = get_or_create_bu_config(bu)
+        try:
+            warnings = apply_general_entries_changes(
+                bu=bu,
+                config=cfg,
+                general_data=dict(serializer.validated_data.get("general_entries") or {}),
+            )
+        except ConflictError as exc:
+            return Response({"valid": False, "detail": exc.message}, status=exc.status_code)
+        except ValidationError as exc:
+            return Response({"valid": False, **_validation_error_payload(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(
+            {
+                "valid": True,
+                "warnings": warnings,
+                "effective_max_periods": cfg.effective_max_periods,
+            }
+        )
+
+
+class FinancialCalendarListCreateView(APIView):
+    """List or create Domain-scoped Financial Calendars."""
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [IsAuthenticated(), CanViewBUADashboard()]
+        return [IsAuthenticated(), CanAdministerBUA()]
+
+    def get(self, request):
+        try:
+            domain = _resolve_target_domain(request)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"results": []})
+        cals = FinancialCalendar.objects.filter(domain=domain).order_by("-fiscal_year", "code")
+        return Response({"results": FinancialCalendarSerializer(cals, many=True).data})
+
+    def post(self, request):
+        serializer = FinancialCalendarCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            domain = _resolve_target_domain(request, explicit_org_id=data.get("organization_id"))
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"detail": "Domain not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        code = data["code"].strip().upper()
+        if FinancialCalendar.objects.filter(domain=domain, code=code).exists():
+            return Response(
+                {"detail": f"Financial calendar '{code}' already exists in this Domain."},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        cal = FinancialCalendar.objects.create(
+            domain=domain,
+            code=code,
+            name=data["name"].strip(),
+            fiscal_year=data["fiscal_year"],
+            period_count=data["period_count"],
+            is_active=data.get("is_active", True),
+        )
+        return Response(FinancialCalendarSerializer(cal).data, status=status.HTTP_201_CREATED)
