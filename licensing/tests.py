@@ -37,7 +37,12 @@ class LauncherTests(TestCase):
     def setUp(self):
         self.client = APIClient()
         self.org = ClientOrganization.objects.create(name="Acme", code="acme", contact_email="ops@acme.test")
-        self.dms = Product.objects.create(slug="dms", name="FSE DMS")
+        # DMS (and other SPs) are licence-gated by Hub; no per-user product probe.
+        self.dms = Product.objects.create(
+            slug="dms",
+            name="FSE DMS",
+            provisioning_mode=Product.Provisioning.LICENSE_ONLY,
+        )
         self.user = User.objects.create_user(
             email="staff@acme.test", password="secret-pass",
             first_name="Staff", last_name="User", organization=self.org,
@@ -50,8 +55,28 @@ class LauncherTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return response.data["systems"]
 
+    def _role_api_dms(self):
+        self.dms.provisioning_mode = Product.Provisioning.ROLE_API
+        self.dms.save(update_fields=["provisioning_mode"])
+
     @patch("licensing.integrations.urlopen")
-    def test_provisioned_user_can_launch(self, urlopen):
+    def test_licensed_dms_launches_without_probe(self, urlopen):
+        card = self._systems()[0]
+        self.assertEqual(card["system"], "dms")
+        self.assertEqual(card["status"], "ready")
+        urlopen.assert_not_called()
+
+        granted = self.client.post("/api/v1/launcher/sso/dms/")
+        self.assertEqual(granted.status_code, 200)
+        self.assertEqual(
+            granted.data["redirect_url"],
+            "http://localhost:3000/auth/hub-launch?login_hint=staff%40acme.test",
+        )
+        self.assertTrue(AuditLog.objects.filter(event=AuditEvent.SYSTEM_ACCESS_GRANTED, actor=self.user).exists())
+
+    @patch("licensing.integrations.urlopen")
+    def test_role_api_provisioned_user_can_launch(self, urlopen):
+        self._role_api_dms()
         urlopen.return_value = _json_response({"dms_role": "dms_admin"})
 
         card = self._systems()[0]
@@ -60,11 +85,15 @@ class LauncherTests(TestCase):
 
         granted = self.client.post("/api/v1/launcher/sso/dms/")
         self.assertEqual(granted.status_code, 200)
-        self.assertEqual(granted.data["redirect_url"], "http://localhost:3000")
+        self.assertEqual(
+            granted.data["redirect_url"],
+            "http://localhost:3000/auth/hub-launch?login_hint=staff%40acme.test",
+        )
         self.assertTrue(AuditLog.objects.filter(event=AuditEvent.SYSTEM_ACCESS_GRANTED, actor=self.user).exists())
 
     @patch("licensing.integrations.urlopen")
     def test_empty_role_is_not_provisioned(self, urlopen):
+        self._role_api_dms()
         urlopen.return_value = _json_response({"dms_role": ""})
 
         self.assertEqual(self._systems()[0]["status"], "not_provisioned")
@@ -75,11 +104,13 @@ class LauncherTests(TestCase):
 
     @patch("licensing.integrations.urlopen")
     def test_unknown_user_in_product_is_not_provisioned(self, urlopen):
+        self._role_api_dms()
         urlopen.side_effect = HTTPError("http://dms.test", 404, "Not Found", {}, None)
         self.assertEqual(self._systems()[0]["status"], "not_provisioned")
 
     @patch("licensing.integrations.urlopen")
     def test_unreachable_product_is_unavailable_not_provisioned(self, urlopen):
+        self._role_api_dms()
         urlopen.side_effect = URLError("connection refused")
 
         self.assertEqual(self._systems()[0]["status"], "unavailable")
@@ -89,30 +120,42 @@ class LauncherTests(TestCase):
 
     @patch("licensing.integrations.urlopen")
     def test_rejected_api_key_fails_closed(self, urlopen):
+        self._role_api_dms()
         urlopen.side_effect = HTTPError("http://dms.test", 401, "Unauthorized", {}, None)
         self.assertEqual(self._systems()[0]["status"], "unavailable")
 
     @override_settings(PRODUCT_INTEGRATIONS={})
     @patch("licensing.integrations.urlopen")
     def test_role_api_product_without_integration_config_fails_closed(self, urlopen):
+        self._role_api_dms()
         self.dms.launch_url = "http://dms.example"
         self.dms.save()
 
         self.assertEqual(self._systems()[0]["status"], "unavailable")
         urlopen.assert_not_called()
 
+    @override_settings(PRODUCT_INTEGRATIONS={
+        **INTEGRATIONS,
+        "inventory": {
+            "base_url": "http://inv.test/api",
+            "api_key": "inv-key",
+            "public_url": "http://inv.example",
+            "role_field": "inv_role",
+        },
+    })
     @patch("licensing.integrations.urlopen")
     def test_license_only_product_launches_without_probe(self, urlopen):
-        Product.objects.create(
-            slug="power-bi", name="Power BI", launch_url="http://bi.example",
-            provisioning_mode=Product.Provisioning.LICENSE_ONLY, sort_order=5,
+        role_api = Product.objects.create(
+            slug="inventory", name="Inventory", launch_url="http://inv.example",
+            provisioning_mode=Product.Provisioning.ROLE_API, sort_order=5,
         )
-        SystemLicense.objects.create(organization=self.org, product=Product.objects.get(slug="power-bi"))
-        urlopen.return_value = _json_response({"dms_role": "viewer"})
+        SystemLicense.objects.create(organization=self.org, product=role_api)
+        urlopen.return_value = _json_response({"inv_role": "viewer"})
 
         cards = {c["system"]: c for c in self._systems()}
-        self.assertEqual(cards["power-bi"]["status"], "ready")
-        self.assertEqual(urlopen.call_count, 1)  # only DMS was probed
+        self.assertEqual(cards["dms"]["status"], "ready")
+        self.assertEqual(cards["inventory"]["status"], "ready")
+        self.assertEqual(urlopen.call_count, 1)  # only role_api product was probed
 
     def test_product_without_launch_url_is_unavailable(self):
         Product.objects.create(slug="infor-os", name="Infor OS")

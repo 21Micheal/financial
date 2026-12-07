@@ -14,7 +14,13 @@ from rest_framework.views import APIView
 
 from audit.models import AuditEvent, AuditLog
 
-from .integrations import NOT_PROVISIONED, READY, resolve_access, resolve_access_many
+from .integrations import (
+    NOT_PROVISIONED,
+    READY,
+    hub_mediated_launch_url,
+    resolve_access,
+    resolve_access_many,
+)
 from .models import Product, SystemLicense
 
 
@@ -103,12 +109,13 @@ class SSOInitiateView(APIView):
         payload = _system_payload(license, access)
 
         if access.status == READY:
+            redirect_url = hub_mediated_launch_url(license.product, user)
             AuditLog.objects.create(
                 event=AuditEvent.SYSTEM_ACCESS_GRANTED,
                 actor=user,
-                changes={"system": system, "redirect_url": access.launch_url},
+                changes={"system": system, "redirect_url": redirect_url},
             )
-            return Response({**payload, "redirect_url": access.launch_url})
+            return Response({**payload, "redirect_url": redirect_url})
 
         AuditLog.objects.create(
             event=AuditEvent.SYSTEM_ACCESS_DENIED,

@@ -67,6 +67,9 @@ class Command(BaseCommand):
         created = updated = 0
         for entry in CATALOG:
             fields = {k: v for k, v in entry.items() if k != "slug"}
+            # Hub-facilitated SPs (DMS, …): licence gate only — local RBAC lives in the SP.
+            if entry["slug"] == "dms":
+                fields.setdefault("provisioning_mode", Product.Provisioning.LICENSE_ONLY)
             product, was_created = Product.objects.get_or_create(slug=entry["slug"], defaults=fields)
             if was_created:
                 created += 1

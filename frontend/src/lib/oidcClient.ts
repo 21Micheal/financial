@@ -50,9 +50,15 @@ oidcManager.events.addUserSignedOut(async () => {
 })
 
 export async function oidcLogin(idpHint?: string): Promise<void> {
-  await oidcManager.signinRedirect(
-    idpHint ? { extraQueryParams: { kc_idp_hint: idpHint } } : {}
-  )
+  // Always ask which account to use. Without this, Keycloak/Microsoft reuse the
+  // existing browser session and silent-sign the previous user back in.
+  const extraQueryParams: Record<string, string> = {
+    prompt: 'select_account',
+  }
+  if (idpHint) {
+    extraQueryParams.kc_idp_hint = idpHint
+  }
+  await oidcManager.signinRedirect({ extraQueryParams })
 }
 
 export async function handleOidcCallback() {

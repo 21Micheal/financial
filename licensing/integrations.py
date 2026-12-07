@@ -2,19 +2,20 @@
 Per-product access resolution for the launcher.
 
 A licence says the organization bought the product. Access additionally needs
-the product to be launchable and, for role_api products, the user to hold a
-role inside it. That role is read live from the product's internal API, never
-cached, so revocations take effect on the next launch.
+the product to be launchable.
 
-The check fails closed: a product with no integration config, or one that
-cannot be reached, is reported as "unavailable" and never as "ready".
-Unavailable is kept distinct from "not_provisioned" so an outage is not
-misreported as a missing account.
+  license_only — Hub licence is enough (DMS and other Hub-facilitated SPs).
+                 Local RBAC inside the SP is not an access gate here.
+  role_api     — also requires a live per-user role from the product API.
+
+role_api fails closed: missing integration config or an unreachable product is
+"unavailable", never "ready". Unavailable stays distinct from
+"not_provisioned" so an outage is not misreported as a missing account.
 
 Integration config is per deployment (settings.PRODUCT_INTEGRATIONS, keyed by
-Product.slug):
+Product.slug) and only consulted for role_api products:
 
-    "dms": {"base_url": ..., "api_key": ..., "public_url": ..., "role_field": "dms_role"}
+    "inventory": {"base_url": ..., "api_key": ..., "public_url": ..., "role_field": "..."}
 """
 from __future__ import annotations
 
@@ -56,6 +57,23 @@ def integration_config(slug: str) -> dict:
 
 def launch_url_for(product) -> str:
     return product.launch_url or integration_config(product.slug).get("public_url", "") or ""
+
+
+def hub_mediated_launch_url(product, user) -> str:
+    """Browser URL for launcher SSO: SP entry that rebinds local session to this Hub user.
+
+    Bare product origins keep a prior SPA JWT after Hub account switch. The
+    /auth/hub-launch path forces the SP to SSO as login_hint (the Hub email).
+    """
+    from urllib.parse import urlencode
+
+    base = launch_url_for(product).rstrip("/")
+    if not base:
+        return ""
+    email = (getattr(user, "email", None) or "").strip()
+    if not email:
+        return base
+    return f"{base}/auth/hub-launch?{urlencode({'login_hint': email})}"
 
 
 def _fetch_role(cfg: dict, email: str, role_field: str) -> str:

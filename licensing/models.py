@@ -60,7 +60,11 @@ class Product(models.Model):
         max_length=20,
         choices=Provisioning.choices,
         default=Provisioning.ROLE_API,
-        help_text="How per-user access is decided. 'Product role API' fails closed if the integration is not configured.",
+        help_text=(
+            "How launcher access is decided. Use 'Licence only' for Hub-facilitated "
+            "service providers (e.g. DMS) that keep their own local RBAC. "
+            "'Product role API' fails closed if the integration is not configured."
+        ),
     )
     is_enabled = models.BooleanField(
         default=True,
