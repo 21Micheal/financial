@@ -401,12 +401,81 @@ export interface BUAGeneralEntries {
   }
 }
 
+export interface BUACurrencyCode {
+  id: string
+  domain_id: string
+  code: string
+  name: string
+  decimal_places: number
+  is_active: boolean
+}
+
+export interface BUAExchangeRate {
+  id: string
+  domain_id: string
+  from_currency: string
+  to_currency: string
+  rate: string
+  is_active: boolean
+  fiscal_year?: number
+  period_number?: number
+  effective_date?: string
+}
+
+export interface BUAAccountReference {
+  id: string
+  domain_id: string
+  business_unit_id: string | null
+  account_code: string
+  name: string
+  account_type: 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE' | 'MEMO'
+  is_memo: boolean
+  is_active: boolean
+}
+
+export interface BUAValue1Config {
+  v1_name: string
+  v1_currency_code: string
+  v1_post_rule: 'MUST_ENTER' | 'CALCULATED_IF_NOT_ENTERED'
+  v1_decimal_places: number
+  v1_balancing_mode: 'MANUAL' | 'AUTOMATIC'
+  v1_rounding_threshold: string
+  v1_credit_account_code: string
+  v1_debit_account_code: string
+}
+
+export interface BUAValue2Config {
+  v2_name: string
+  v2_post_rule: 'UNDEFINED' | 'ONLY_IF_ENTERED' | 'CALCULATED_IF_NOT_ENTERED'
+  v2_balancing_mode: 'NONE' | 'MANUAL'
+  v2_credit_account_code: string
+  v2_debit_account_code: string
+}
+
+export interface BUAValue3Config {
+  v3_value_type: 'NOT_DEFINED' | 'SECOND_BASE' | 'REPORTING'
+  v3_name: string
+  v3_currency_code: string
+  v3_post_rule: 'UNDEFINED' | 'ALWAYS_CALCULATED'
+  v3_decimal_places: number
+  v3_balancing_mode: 'NONE' | 'AUTOMATIC'
+  v3_rounding_threshold: string
+  v3_credit_account_code: string
+  v3_debit_account_code: string
+}
+
 export interface BUASetupResponse {
   header: BUABusinessUnitDetail
   general_entries: BUAGeneralEntries
+  value1: BUAValue1Config
+  value2: BUAValue2Config
+  value3: BUAValue3Config
+  currency_readiness_issues: string[]
   warnings?: string[]
   reference_options: {
     financial_calendars: BUAFinancialCalendar[]
+    currency_codes: BUACurrencyCode[]
+    accounts: BUAAccountReference[]
     data_access_groups: Array<{ id: string; code: string; name: string }>
     archive_candidates: Array<{
       id: string
@@ -538,15 +607,54 @@ export const buaAPI = {
         archive_to_bu_id: string | null
         payment_drive_path: string
       }>
+      value1?: Partial<BUAValue1Config>
+      value2?: Partial<BUAValue2Config>
+      value3?: Partial<BUAValue3Config>
       comment?: string
     },
   ) => apiClient.patch<BUASetupResponse>(`/bua/business-units/${buId}/setup/`, payload),
 
   validateSetup: (buId: string, payload: Record<string, unknown>) =>
-    apiClient.post<{ valid: boolean; warnings?: string[]; effective_max_periods?: number }>(
-      `/bua/business-units/${buId}/setup/validate/`,
-      payload,
-    ),
+    apiClient.post<{
+      valid: boolean
+      warnings?: string[]
+      effective_max_periods?: number
+      currency_readiness_issues?: string[]
+    }>(`/bua/business-units/${buId}/setup/validate/`, payload),
+
+  createCurrencyCode: (payload: {
+    organization_id?: string
+    code: string
+    name: string
+    decimal_places: number
+    is_active?: boolean
+  }) => apiClient.post<BUACurrencyCode>('/bua/reference/currencies/', payload),
+
+  createPeriodRate: (payload: {
+    organization_id?: string
+    from_currency: string
+    to_currency: string
+    fiscal_year: number
+    period_number: number
+    rate: string
+  }) => apiClient.post<BUAExchangeRate>('/bua/reference/rates/period/', payload),
+
+  createDailyRate: (payload: {
+    organization_id?: string
+    from_currency: string
+    to_currency: string
+    effective_date: string
+    rate: string
+  }) => apiClient.post<BUAExchangeRate>('/bua/reference/rates/daily/', payload),
+
+  createAccountReference: (payload: {
+    organization_id?: string
+    business_unit_id?: string
+    account_code: string
+    name: string
+    account_type: BUAAccountReference['account_type']
+    is_memo?: boolean
+  }) => apiClient.post<BUAAccountReference>('/bua/reference/accounts/', payload),
 
   listCalendars: (organizationId?: string) =>
     apiClient.get<{ results: BUAFinancialCalendar[] }>('/bua/calendars/', {

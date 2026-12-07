@@ -867,9 +867,10 @@ class BUAPhase3Tests(TestCase):
         self.assertIsNone(aud_resp.data["general_entries"]["payment_drive_path"])
 
     def test_pivot_currency_and_budget_ledger_rules(self):
-        from bua.models import BusinessUnitConfig
+        from bua.models import BusinessUnitConfig, CurrencyCode
 
         self.client.force_authenticate(user=self.admin)
+        CurrencyCode.objects.create(domain=self.domain, code="EUR", name="Euro", decimal_places=2)
 
         # Value 4 / 5 cannot be pivot
         for bad_pivot in (4, 5, 3):
@@ -883,6 +884,8 @@ class BUAPhase3Tests(TestCase):
         # When Value 3 is SECOND_BASE, pivot=3 is allowed and pivot=2 is rejected
         cfg = BusinessUnitConfig.objects.get(business_unit=self.bu_live)
         cfg.v3_value_type = "SECOND_BASE"
+        cfg.v3_currency_code = "EUR"
+        cfg.v3_post_rule = "ALWAYS_CALCULATED"
         cfg.save()
 
         r_p3 = self.client.patch(
@@ -1039,3 +1042,365 @@ class BUAPhase3Tests(TestCase):
         )
         self.assertEqual(r_local.status_code, 200)
         self.assertTrue(len(r_local.data["warnings"]) >= 1)
+
+
+class BUAPhase4Tests(TestCase):
+    def setUp(self):
+        from datetime import date
+        from decimal import Decimal
+        from bua.models import (
+            AccountReference,
+            AccountTypeChoice,
+            CurrencyCode,
+            CurrencyDailyRate,
+            CurrencyPeriodRate,
+        )
+
+        self.client = APIClient()
+        self.org = ClientOrganization.objects.create(
+            name="Acme Corp", code="acme", contact_email="ops@acme.test"
+        )
+        self.domain = get_or_create_domain_for_organization(self.org)
+        self.admin = User.objects.create_user(
+            email="admin@acme.test",
+            password="secret-pass-123",
+            first_name="Ada",
+            last_name="Admin",
+            role=Role.ADMIN,
+            organization=self.org,
+        )
+        self.live_grp = BusinessUnitGroup.objects.create(
+            domain=self.domain,
+            code="LIVE-1",
+            name="Live Group",
+            group_type=GroupType.LIVE,
+            connection_status=ConnectionStatus.ONLINE,
+        )
+        self.bu = BusinessUnit.objects.create(
+            domain=self.domain,
+            group=self.live_grp,
+            code="FIN",
+            name="Finance HQ",
+            connection_status=ConnectionStatus.ONLINE,
+        )
+        self.usd = CurrencyCode.objects.create(domain=self.domain, code="USD", name="US Dollar", decimal_places=2)
+        self.eur = CurrencyCode.objects.create(domain=self.domain, code="EUR", name="Euro", decimal_places=2)
+        self.kes = CurrencyCode.objects.create(domain=self.domain, code="KES", name="Kenyan Shilling", decimal_places=2)
+        self.jpy = CurrencyCode.objects.create(domain=self.domain, code="JPY", name="Japanese Yen", decimal_places=0)
+
+        # Rates: USD -> EUR = 0.92, USD -> KES = 130.00, EUR -> KES = 141.30
+        CurrencyPeriodRate.objects.create(
+            domain=self.domain,
+            from_currency="USD",
+            to_currency="EUR",
+            fiscal_year=2026,
+            period_number=1,
+            rate=Decimal("0.92000000"),
+        )
+        CurrencyDailyRate.objects.create(
+            domain=self.domain,
+            from_currency="USD",
+            to_currency="KES",
+            effective_date=date(2026, 3, 1),
+            rate=Decimal("130.00000000"),
+        )
+        CurrencyDailyRate.objects.create(
+            domain=self.domain,
+            from_currency="EUR",
+            to_currency="KES",
+            effective_date=date(2026, 3, 1),
+            rate=Decimal("141.30000000"),
+        )
+
+        # Accounts (including Memo account)
+        self.acct_cr = AccountReference.objects.create(
+            domain=self.domain,
+            business_unit=self.bu,
+            account_code="9901",
+            name="Rounding Gain",
+            account_type=AccountTypeChoice.REVENUE,
+        )
+        self.acct_dr = AccountReference.objects.create(
+            domain=self.domain,
+            business_unit=self.bu,
+            account_code="9902",
+            name="Rounding Loss",
+            account_type=AccountTypeChoice.EXPENSE,
+        )
+        self.acct_memo = AccountReference.objects.create(
+            domain=self.domain,
+            business_unit=self.bu,
+            account_code="MEMO1",
+            name="Statistical Hours",
+            account_type=AccountTypeChoice.MEMO,
+            is_memo=True,
+        )
+
+    def test_currency_validation_memo_account_guard_and_decimal_precision(self):
+        self.client.force_authenticate(user=self.admin)
+
+        # Initially missing Base Currency in readiness check
+        init_get = self.client.get(f"/api/v1/bua/business-units/{self.bu.id}/setup/")
+        self.assertIn("Value 1 (Base Currency) code is mandatory.", init_get.data["currency_readiness_issues"])
+
+        # Base currency JPY (0 dp) cannot be configured with 2 decimal places
+        r_jpy = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {"value1": {"v1_currency_code": "JPY", "v1_decimal_places": 2}},
+            format="json",
+        )
+        self.assertEqual(r_jpy.status_code, 400)
+
+        # Automatic balancing rejects Memo account
+        r_memo = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {
+                "value1": {
+                    "v1_currency_code": "USD",
+                    "v1_decimal_places": 2,
+                    "v1_balancing_mode": "AUTOMATIC",
+                    "v1_rounding_threshold": "0.0500",
+                    "v1_credit_account_code": "MEMO1",
+                    "v1_debit_account_code": "9902",
+                }
+            },
+            format="json",
+        )
+        self.assertEqual(r_memo.status_code, 400)
+
+        # Reporting Currency Value 3 cannot use Automatic balancing or be Pivot=3
+        r_rep = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {
+                "general_entries": {"pivot_currency": 1},
+                "value1": {"v1_currency_code": "USD", "v1_decimal_places": 2},
+                "value3": {
+                    "v3_value_type": "REPORTING",
+                    "v3_currency_code": "EUR",
+                    "v3_post_rule": "ALWAYS_CALCULATED",
+                    "v3_balancing_mode": "AUTOMATIC",
+                    "v3_rounding_threshold": "0.0500",
+                    "v3_credit_account_code": "9901",
+                    "v3_debit_account_code": "9902",
+                },
+            },
+            format="json",
+        )
+        self.assertEqual(r_rep.status_code, 400)
+
+        # Valid configuration: V1=USD (Auto), V2=Calculated If Not Entered, V3=EUR (Second Base, Auto)
+        r_ok = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {
+                "general_entries": {"pivot_currency": 1},
+                "value1": {
+                    "v1_currency_code": "USD",
+                    "v1_post_rule": "MUST_ENTER",
+                    "v1_decimal_places": 2,
+                    "v1_balancing_mode": "AUTOMATIC",
+                    "v1_rounding_threshold": "0.0500",
+                    "v1_credit_account_code": "9901",
+                    "v1_debit_account_code": "9902",
+                },
+                "value2": {
+                    "v2_post_rule": "CALCULATED_IF_NOT_ENTERED",
+                    "v2_balancing_mode": "MANUAL",
+                    "v2_credit_account_code": "9901",
+                    "v2_debit_account_code": "9902",
+                },
+                "value3": {
+                    "v3_value_type": "SECOND_BASE",
+                    "v3_currency_code": "EUR",
+                    "v3_post_rule": "ALWAYS_CALCULATED",
+                    "v3_decimal_places": 2,
+                    "v3_balancing_mode": "AUTOMATIC",
+                    "v3_rounding_threshold": "0.0500",
+                    "v3_credit_account_code": "9901",
+                    "v3_debit_account_code": "9902",
+                },
+            },
+            format="json",
+        )
+        self.assertEqual(r_ok.status_code, 200, r_ok.data)
+        self.assertEqual(r_ok.data["currency_readiness_issues"], [])
+
+        # Posted transaction safeguard: cannot change Base Currency or reduce decimal places
+        self.bu.has_posted_transactions = True
+        self.bu.save(update_fields=["has_posted_transactions"])
+        r_chg_v1 = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {"value1": {"v1_currency_code": "EUR"}},
+            format="json",
+        )
+        self.assertEqual(r_chg_v1.status_code, 409)
+
+    def test_currency_posting_rules_rate_lookup_and_1_to_1_self_rate(self):
+        from decimal import Decimal
+        from bua.services_currency import lookup_exchange_rate
+
+        # Fixed self-conversion is always 1:1
+        self.assertEqual(lookup_exchange_rate(self.domain, "EUR", "EUR"), Decimal("1.00000000"))
+
+        self.client.force_authenticate(user=self.admin)
+        # Configure: Pivot=1 (USD), V2=CALCULATED_IF_NOT_ENTERED, V3=SECOND_BASE (EUR)
+        self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {
+                "general_entries": {"pivot_currency": 1},
+                "value1": {"v1_currency_code": "USD", "v1_post_rule": "MUST_ENTER", "v1_decimal_places": 2},
+                "value2": {"v2_post_rule": "CALCULATED_IF_NOT_ENTERED", "v2_balancing_mode": "NONE"},
+                "value3": {
+                    "v3_value_type": "SECOND_BASE",
+                    "v3_currency_code": "EUR",
+                    "v3_post_rule": "ALWAYS_CALCULATED",
+                    "v3_decimal_places": 2,
+                },
+            },
+            format="json",
+        )
+
+        # With v2_currency_code=KES, calculates V2 (130.00 * 100 = 13000.00) and V3 (0.92 * 100 = 92.00)
+        r_calc = self.client.post(
+            "/api/v1/bua/currencies/calculate-preview/",
+            {
+                "business_unit_id": str(self.bu.id),
+                "v1_amount": "100.00",
+                "v2_currency_code": "KES",
+                "tx_date": "2026-03-05",
+                "fiscal_year": 2026,
+                "period_number": 1,
+            },
+            format="json",
+        )
+        self.assertEqual(r_calc.status_code, 200, r_calc.data)
+        self.assertEqual(r_calc.data["v2_amount"], "13000.00")
+        self.assertEqual(r_calc.data["v3_amount"], "92.00")
+
+        # When v2_currency_code omitted under CALCULATED_IF_NOT_ENTERED, falls back to Base (USD, 100.00)
+        r_fallback = self.client.post(
+            "/api/v1/bua/currencies/calculate-preview/",
+            {
+                "business_unit_id": str(self.bu.id),
+                "v1_amount": "100.00",
+                "fiscal_year": 2026,
+                "period_number": 1,
+            },
+            format="json",
+        )
+        self.assertEqual(r_fallback.status_code, 200, r_fallback.data)
+        self.assertEqual(r_fallback.data["v2_currency_code"], "USD")
+        self.assertEqual(r_fallback.data["v2_amount"], "100.00")
+
+        # When V2=UNDEFINED, supplying V2 amount/currency is rejected
+        self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {"value2": {"v2_post_rule": "UNDEFINED"}},
+            format="json",
+        )
+        r_undef = self.client.post(
+            "/api/v1/bua/currencies/calculate-preview/",
+            {"business_unit_id": str(self.bu.id), "v1_amount": "100.00", "v2_currency_code": "KES"},
+            format="json",
+        )
+        self.assertEqual(r_undef.status_code, 400)
+
+    def test_automatic_journal_balancing_and_rounding_safeguards(self):
+        self.client.force_authenticate(user=self.admin)
+
+        # Pivot = Value 1 (Base), V1 = USD (Auto 0.05), V3 = EUR (Second Base Auto 0.05)
+        r_cfg = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {
+                "general_entries": {"pivot_currency": 1},
+                "value1": {
+                    "v1_currency_code": "USD",
+                    "v1_post_rule": "MUST_ENTER",
+                    "v1_decimal_places": 2,
+                    "v1_balancing_mode": "AUTOMATIC",
+                    "v1_rounding_threshold": "0.0500",
+                    "v1_credit_account_code": "9901",
+                    "v1_debit_account_code": "9902",
+                },
+                "value2": {
+                    "v2_post_rule": "ONLY_IF_ENTERED",
+                    "v2_balancing_mode": "MANUAL",
+                    "v2_credit_account_code": "9901",
+                    "v2_debit_account_code": "9902",
+                },
+                "value3": {
+                    "v3_value_type": "SECOND_BASE",
+                    "v3_currency_code": "EUR",
+                    "v3_post_rule": "ALWAYS_CALCULATED",
+                    "v3_decimal_places": 2,
+                    "v3_balancing_mode": "AUTOMATIC",
+                    "v3_rounding_threshold": "0.0500",
+                    "v3_credit_account_code": "9901",
+                    "v3_debit_account_code": "9902",
+                },
+            },
+            format="json",
+        )
+        self.assertEqual(r_cfg.status_code, 200, r_cfg.data)
+
+        # 1. Qualifying rounding difference (+0.02 in V1, -0.01 in V3, while V2 balances to 0.00)
+        r_qualify = self.client.post(
+            "/api/v1/bua/currencies/balance-preview/",
+            {
+                "business_unit_id": str(self.bu.id),
+                "lines": [
+                    {"account_code": "1000", "v1_amount": "100.02", "v2_amount": "13000.00", "v2_currency_code": "KES", "v3_amount": "92.00"},
+                    {"account_code": "2000", "v1_amount": "-100.00", "v2_amount": "-13000.00", "v2_currency_code": "KES", "v3_amount": "-92.01"},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(r_qualify.status_code, 200, r_qualify.data)
+        self.assertTrue(r_qualify.data["balanced"])
+        self.assertEqual(r_qualify.data["final_totals"], {"v1": "0.00", "v2": "0.00", "v3": "0.00"})
+        gen = r_qualify.data["generated_rounding_lines"]
+        self.assertEqual(len(gen), 2)
+        self.assertEqual(gen[0]["account_code"], "9901")  # Credit balancing for positive excess +0.02
+        self.assertEqual(gen[0]["v1_amount"], "-0.02")
+        self.assertEqual(gen[1]["account_code"], "9902")  # Debit balancing for negative excess -0.01
+        self.assertEqual(gen[1]["v3_amount"], "0.01")
+
+        # 2. Exceeds threshold (0.10 > 0.05) -> rejected
+        r_exceed = self.client.post(
+            "/api/v1/bua/currencies/balance-preview/",
+            {
+                "business_unit_id": str(self.bu.id),
+                "lines": [
+                    {"account_code": "1000", "v1_amount": "100.10", "v2_amount": "13000.00", "v2_currency_code": "KES", "v3_amount": "92.00"},
+                    {"account_code": "2000", "v1_amount": "-100.00", "v2_amount": "-13000.00", "v2_currency_code": "KES", "v3_amount": "-92.00"},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(r_exceed.status_code, 400)
+
+        # 3. Other currency (V2) out of balance -> rejected (must NOT auto-balance V1)
+        r_other_unbal = self.client.post(
+            "/api/v1/bua/currencies/balance-preview/",
+            {
+                "business_unit_id": str(self.bu.id),
+                "lines": [
+                    {"account_code": "1000", "v1_amount": "100.01", "v2_amount": "13050.00", "v2_currency_code": "KES", "v3_amount": "92.00"},
+                    {"account_code": "2000", "v1_amount": "-100.00", "v2_amount": "-13000.00", "v2_currency_code": "KES", "v3_amount": "-92.00"},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(r_other_unbal.status_code, 400)
+
+        # 4. Single-line journal -> rejected (not attributable to conversion rounding)
+        r_single = self.client.post(
+            "/api/v1/bua/currencies/balance-preview/",
+            {
+                "business_unit_id": str(self.bu.id),
+                "lines": [
+                    {"account_code": "1000", "v1_amount": "0.02", "v2_amount": "0.00", "v2_currency_code": "KES", "v3_amount": "0.00"},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(r_single.status_code, 400)

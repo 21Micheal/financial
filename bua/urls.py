@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    AccountReferenceListCreateView,
     BUAAuditLogListView,
     BUADashboardView,
     BusinessUnitCopyView,
@@ -10,8 +11,13 @@ from .views import (
     BusinessUnitListCreateView,
     BusinessUnitSetupValidateView,
     BusinessUnitSetupView,
+    CurrencyCalculatePreviewView,
+    CurrencyCodeListCreateView,
+    CurrencyDailyRateListCreateView,
+    CurrencyPeriodRateListCreateView,
     EntityStatusTransitionView,
     FinancialCalendarListCreateView,
+    JournalBalancePreviewView,
     SessionDisconnectView,
     SessionHeartbeatView,
 )
@@ -30,6 +36,12 @@ urlpatterns = [
         name="bua-business-unit-setup-validate",
     ),
     path("calendars/", FinancialCalendarListCreateView.as_view(), name="bua-calendars"),
+    path("reference/currencies/", CurrencyCodeListCreateView.as_view(), name="bua-currencies"),
+    path("reference/rates/period/", CurrencyPeriodRateListCreateView.as_view(), name="bua-period-rates"),
+    path("reference/rates/daily/", CurrencyDailyRateListCreateView.as_view(), name="bua-daily-rates"),
+    path("reference/accounts/", AccountReferenceListCreateView.as_view(), name="bua-accounts"),
+    path("currencies/calculate-preview/", CurrencyCalculatePreviewView.as_view(), name="bua-calc-preview"),
+    path("currencies/balance-preview/", JournalBalancePreviewView.as_view(), name="bua-balance-preview"),
     path("sessions/heartbeat/", SessionHeartbeatView.as_view(), name="bua-session-heartbeat"),
     path("sessions/disconnect/", SessionDisconnectView.as_view(), name="bua-session-disconnect"),
     path(

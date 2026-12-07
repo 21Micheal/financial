@@ -10,12 +10,23 @@ import {
   type GeneralEntriesFormState,
 } from "../components/bua/GeneralEntriesTab";
 import {
+  Value1Tab,
+  Value2Tab,
+  Value3Tab,
+  validateValues1To3Client,
+} from "../components/bua/CurrencyValuesTabs";
+import {
   buaAPI,
+  type BUAAccountReference,
   type BUABusinessUnitDetail,
+  type BUACurrencyCode,
   type BUAFinancialCalendar,
   type BUAGroupNode,
   type BUASetupResponse,
   type BUASetupStatus,
+  type BUAValue1Config,
+  type BUAValue2Config,
+  type BUAValue3Config,
 } from "../services/api";
 import { extractApiError } from "../lib/buaValidation";
 import { useAuthStore } from "../store/authStore";
@@ -23,9 +34,9 @@ import { useAuthStore } from "../store/authStore";
 const SETUP_TABS = [
   { id: "header", label: "1. Header Information", implemented: true },
   { id: "general", label: "2. General Entries", implemented: true },
-  { id: "value1", label: "3. Value 1 Entries", phase: "Phase 4" },
-  { id: "value2", label: "4. Value 2 Entries", phase: "Phase 4" },
-  { id: "value3", label: "5. Value 3 Entries", phase: "Phase 4" },
+  { id: "value1", label: "3. Value 1 Entries", implemented: true },
+  { id: "value2", label: "4. Value 2 Entries", implemented: true },
+  { id: "value3", label: "5. Value 3 Entries", implemented: true },
   { id: "value4", label: "6. Value 4 Entries", phase: "Phase 5" },
   { id: "value5", label: "7. Value 5 Entries", phase: "Phase 5" },
   { id: "memo", label: "8. Memo Value Entries", phase: "Phase 5" },
@@ -84,6 +95,14 @@ export default function BusinessUnitSetupPage() {
   const [generalForm, setGeneralForm] = useState<GeneralEntriesFormState | null>(null);
   const [initialGeneralForm, setInitialGeneralForm] = useState<GeneralEntriesFormState | null>(null);
 
+  // Tabs 3-5: Value 1, Value 2, Value 3 currency states
+  const [v1Form, setV1Form] = useState<BUAValue1Config | null>(null);
+  const [initialV1, setInitialV1] = useState<BUAValue1Config | null>(null);
+  const [v2Form, setV2Form] = useState<BUAValue2Config | null>(null);
+  const [initialV2, setInitialV2] = useState<BUAValue2Config | null>(null);
+  const [v3Form, setV3Form] = useState<BUAValue3Config | null>(null);
+  const [initialV3, setInitialV3] = useState<BUAValue3Config | null>(null);
+
   const hydrateFromSetup = useCallback((data: BUASetupResponse) => {
     setSetupData(data);
     const bu = data.header;
@@ -96,6 +115,12 @@ export default function BusinessUnitSetupPage() {
     const gf = toGeneralFormState(data.general_entries);
     setGeneralForm(gf);
     setInitialGeneralForm(gf);
+    setV1Form(data.value1);
+    setInitialV1(data.value1);
+    setV2Form(data.value2);
+    setInitialV2(data.value2);
+    setV3Form(data.value3);
+    setInitialV3(data.value3);
     setWarnings(data.warnings || data.general_entries.payment_drive_warnings || []);
   }, []);
 
@@ -135,12 +160,27 @@ export default function BusinessUnitSetupPage() {
   const generalErrors = useMemo(() => {
     if (!bu || !generalForm || !setupData) return {};
     return validateGeneralEntriesClient(generalForm, {
-      v2PostRule: setupData.general_entries.v2_post_rule,
-      v3ValueType: setupData.general_entries.v3_value_type,
+      v2PostRule: v2Form?.v2_post_rule || setupData.general_entries.v2_post_rule,
+      v3ValueType: v3Form?.v3_value_type || setupData.general_entries.v3_value_type,
       hasPostedTransactions: bu.has_posted_transactions,
       initialDecimalPlaces: setupData.general_entries.order_fulfilment_decimal_places,
     });
-  }, [bu, generalForm, setupData]);
+  }, [bu, generalForm, setupData, v2Form?.v2_post_rule, v3Form?.v3_value_type]);
+
+  const currencyErrors = useMemo(() => {
+    if (!bu || !v1Form || !v2Form || !v3Form || !generalForm || !setupData) {
+      return { e1: {}, e2: {}, e3: {} };
+    }
+    return validateValues1To3Client(
+      v1Form,
+      v2Form,
+      v3Form,
+      generalForm.pivot_currency,
+      bu.has_posted_transactions,
+      setupData.value1.v1_decimal_places,
+      setupData.value3.v3_decimal_places,
+    );
+  }, [bu, v1Form, v2Form, v3Form, generalForm, setupData]);
 
   const isHeaderDirty =
     bu != null &&
@@ -156,11 +196,20 @@ export default function BusinessUnitSetupPage() {
     initialGeneralForm != null &&
     JSON.stringify(generalForm) !== JSON.stringify(initialGeneralForm);
 
-  const isDirty = isHeaderDirty || isGeneralDirty;
-  const totalErrors = Object.keys(headerErrors).length + Object.keys(generalErrors).length;
+  const isV1Dirty = v1Form != null && initialV1 != null && JSON.stringify(v1Form) !== JSON.stringify(initialV1);
+  const isV2Dirty = v2Form != null && initialV2 != null && JSON.stringify(v2Form) !== JSON.stringify(initialV2);
+  const isV3Dirty = v3Form != null && initialV3 != null && JSON.stringify(v3Form) !== JSON.stringify(initialV3);
+
+  const isDirty = isHeaderDirty || isGeneralDirty || isV1Dirty || isV2Dirty || isV3Dirty;
+  const totalErrors =
+    Object.keys(headerErrors).length +
+    Object.keys(generalErrors).length +
+    Object.keys(currencyErrors.e1).length +
+    Object.keys(currencyErrors.e2).length +
+    Object.keys(currencyErrors.e3).length;
 
   const buildPayload = () => {
-    if (!bu || !generalForm) return {};
+    if (!bu || !generalForm || !v1Form || !v2Form || !v3Form) return {};
     return {
       header: {
         name: name.trim(),
@@ -193,6 +242,9 @@ export default function BusinessUnitSetupPage() {
           ? {}
           : { payment_drive_path: generalForm.payment_drive_path }),
       },
+      value1: v1Form,
+      value2: v2Form,
+      value3: v3Form,
       comment: comment.trim() || "Updated Business Unit Setup",
     };
   };
@@ -246,6 +298,38 @@ export default function BusinessUnitSetupPage() {
             reference_options: {
               ...prev.reference_options,
               financial_calendars: [cal, ...prev.reference_options.financial_calendars],
+            },
+          }
+        : prev,
+    );
+  };
+
+  const handleCurrencyCreated = (cc: BUACurrencyCode) => {
+    setSetupData((prev) =>
+      prev
+        ? {
+            ...prev,
+            reference_options: {
+              ...prev.reference_options,
+              currency_codes: [...prev.reference_options.currency_codes, cc].sort((a, b) =>
+                a.code.localeCompare(b.code),
+              ),
+            },
+          }
+        : prev,
+    );
+  };
+
+  const handleAccountCreated = (acct: BUAAccountReference) => {
+    setSetupData((prev) =>
+      prev
+        ? {
+            ...prev,
+            reference_options: {
+              ...prev.reference_options,
+              accounts: [...prev.reference_options.accounts, acct].sort((a, b) =>
+                a.account_code.localeCompare(b.account_code),
+              ),
             },
           }
         : prev,
@@ -326,7 +410,7 @@ export default function BusinessUnitSetupPage() {
           <div className="border border-[#C8CDD2] bg-white p-12 text-center text-sm text-slate-500">
             Loading Business Unit Setup...
           </div>
-        ) : !bu || !setupData || !generalForm ? (
+        ) : !bu || !setupData || !generalForm || !v1Form || !v2Form || !v3Form ? (
           <div className="border border-red-200 bg-red-50 p-6 text-sm text-red-800">
             {error || "Business unit not found."}
           </div>
@@ -385,6 +469,13 @@ export default function BusinessUnitSetupPage() {
                   </span>
                 </div>
               </div>
+
+              {setupData.currency_readiness_issues.length > 0 && (
+                <div className="mt-3 border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <strong>Currency Readiness Pending:</strong>{" "}
+                  {setupData.currency_readiness_issues.join(" • ")}
+                </div>
+              )}
             </div>
 
             {(error || notice) && (
@@ -417,9 +508,19 @@ export default function BusinessUnitSetupPage() {
                       ? Object.keys(headerErrors).length
                       : tab.id === "general"
                       ? Object.keys(generalErrors).length
+                      : tab.id === "value1"
+                      ? Object.keys(currencyErrors.e1).length
+                      : tab.id === "value2"
+                      ? Object.keys(currencyErrors.e2).length
+                      : tab.id === "value3"
+                      ? Object.keys(currencyErrors.e3).length
                       : 0;
                   const tabDirty =
-                    (tab.id === "header" && isHeaderDirty) || (tab.id === "general" && isGeneralDirty);
+                    (tab.id === "header" && isHeaderDirty) ||
+                    (tab.id === "general" && isGeneralDirty) ||
+                    (tab.id === "value1" && isV1Dirty) ||
+                    (tab.id === "value2" && isV2Dirty) ||
+                    (tab.id === "value3" && isV3Dirty);
 
                   return (
                     <button
@@ -557,8 +658,8 @@ export default function BusinessUnitSetupPage() {
                   bu={bu}
                   form={generalForm}
                   initialDecimalPlaces={setupData.general_entries.order_fulfilment_decimal_places}
-                  v2PostRule={setupData.general_entries.v2_post_rule}
-                  v3ValueType={setupData.general_entries.v3_value_type}
+                  v2PostRule={v2Form.v2_post_rule}
+                  v3ValueType={v3Form.v3_value_type}
                   dataArchived={setupData.general_entries.data_archived}
                   archiveFromCode={setupData.general_entries.archive_from_bu_code}
                   paymentRestricted={setupData.general_entries.payment_drive_restricted}
@@ -571,7 +672,51 @@ export default function BusinessUnitSetupPage() {
                 />
               )}
 
-              {!["header", "general"].includes(selectedTab) && (
+              {selectedTab === "value1" && (
+                <Value1Tab
+                  form={v1Form}
+                  currencies={setupData.reference_options.currency_codes}
+                  accounts={setupData.reference_options.accounts}
+                  organizationId={bu.organization_id}
+                  businessUnitId={bu.id}
+                  canAdmin={canAdmin}
+                  errors={currencyErrors.e1}
+                  onChange={(patch) => setV1Form((prev) => (prev ? { ...prev, ...patch } : prev))}
+                  onCurrencyCreated={handleCurrencyCreated}
+                  onAccountCreated={handleAccountCreated}
+                />
+              )}
+
+              {selectedTab === "value2" && (
+                <Value2Tab
+                  form={v2Form}
+                  accounts={setupData.reference_options.accounts}
+                  organizationId={bu.organization_id}
+                  businessUnitId={bu.id}
+                  canAdmin={canAdmin}
+                  errors={currencyErrors.e2}
+                  onChange={(patch) => setV2Form((prev) => (prev ? { ...prev, ...patch } : prev))}
+                  onAccountCreated={handleAccountCreated}
+                />
+              )}
+
+              {selectedTab === "value3" && (
+                <Value3Tab
+                  form={v3Form}
+                  pivotCurrency={generalForm.pivot_currency}
+                  currencies={setupData.reference_options.currency_codes}
+                  accounts={setupData.reference_options.accounts}
+                  organizationId={bu.organization_id}
+                  businessUnitId={bu.id}
+                  canAdmin={canAdmin}
+                  errors={currencyErrors.e3}
+                  onChange={(patch) => setV3Form((prev) => (prev ? { ...prev, ...patch } : prev))}
+                  onCurrencyCreated={handleCurrencyCreated}
+                  onAccountCreated={handleAccountCreated}
+                />
+              )}
+
+              {!["header", "general", "value1", "value2", "value3"].includes(selectedTab) && (
                 <div className="p-8 text-center text-sm text-slate-600">
                   <p className="font-semibold text-[#182332]">
                     {SETUP_TABS.find((t) => t.id === selectedTab)?.label}
@@ -583,7 +728,7 @@ export default function BusinessUnitSetupPage() {
                 </div>
               )}
 
-              {canAdmin && ["header", "general"].includes(selectedTab) && (
+              {canAdmin && ["header", "general", "value1", "value2", "value3"].includes(selectedTab) && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#C8CDD2] bg-[#F6F7F8] px-6 py-3">
                   <input
                     maxLength={255}
@@ -607,7 +752,7 @@ export default function BusinessUnitSetupPage() {
                       className="inline-flex items-center gap-1.5 bg-[#287EAD] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6a92] disabled:opacity-50"
                     >
                       <Save className="h-3.5 w-3.5" />
-                      {saving ? "Saving..." : "Save Header & General Entries"}
+                      {saving ? "Saving..." : "Save Setup Configuration"}
                     </button>
                   </div>
                 </div>

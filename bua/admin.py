@@ -1,11 +1,15 @@
 from django.contrib import admin
 
 from .models import (
+    AccountReference,
     BUAAuditLog,
     BusinessUnit,
     BusinessUnitConfig,
     BusinessUnitGroup,
     BusinessUnitUserAccess,
+    CurrencyCode,
+    CurrencyDailyRate,
+    CurrencyPeriodRate,
     DataAccessGroup,
     DataAccessGroupMember,
     Domain,
@@ -47,6 +51,10 @@ admin.site.register(DataAccessGroupMember)
 admin.site.register(BusinessUnitUserAccess)
 admin.site.register(FinancialCalendar)
 admin.site.register(BusinessUnitConfig)
+admin.site.register(CurrencyCode)
+admin.site.register(CurrencyPeriodRate)
+admin.site.register(CurrencyDailyRate)
+admin.site.register(AccountReference)
 
 
 @admin.register(OperatorSession)

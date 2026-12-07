@@ -5,12 +5,17 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from .models import (
+    AccountReference,
+    AccountTypeChoice,
     BUAAuditLog,
     BUDGET_LEDGER_CHOICES,
     BusinessUnit,
     BusinessUnitConfig,
     BusinessUnitGroup,
     ConnectionStatus,
+    CurrencyCode,
+    CurrencyDailyRate,
+    CurrencyPeriodRate,
     DateFormatChoice,
     Domain,
     FinancialCalendar,
@@ -18,6 +23,13 @@ from .models import (
     MAX_BUSINESS_UNITS_PER_GROUP,
     MonthFormatChoice,
     SetupStatus,
+    V1BalancingMode,
+    V1PostRule,
+    V2BalancingMode,
+    V2PostRule,
+    V3BalancingMode,
+    V3PostRule,
+    V3ValueType,
     validate_bu_code,
 )
 from .permissions import is_bua_admin
@@ -517,10 +529,146 @@ class GeneralEntriesInputSerializer(serializers.Serializer):
     data_archived = serializers.BooleanField(required=False)
 
 
+class Value1InputSerializer(serializers.Serializer):
+    v1_name = serializers.CharField(max_length=80, required=False)
+    v1_currency_code = serializers.CharField(max_length=3, required=False, allow_blank=True)
+    v1_post_rule = serializers.ChoiceField(choices=V1PostRule.choices, required=False)
+    v1_decimal_places = serializers.IntegerField(min_value=0, max_value=3, required=False)
+    v1_balancing_mode = serializers.ChoiceField(choices=V1BalancingMode.choices, required=False)
+    v1_rounding_threshold = serializers.DecimalField(max_digits=18, decimal_places=4, required=False)
+    v1_credit_account_code = serializers.CharField(max_length=32, required=False, allow_blank=True)
+    v1_debit_account_code = serializers.CharField(max_length=32, required=False, allow_blank=True)
+
+
+class Value2InputSerializer(serializers.Serializer):
+    v2_name = serializers.CharField(max_length=80, required=False)
+    v2_post_rule = serializers.ChoiceField(choices=V2PostRule.choices, required=False)
+    v2_balancing_mode = serializers.ChoiceField(choices=V2BalancingMode.choices, required=False)
+    v2_credit_account_code = serializers.CharField(max_length=32, required=False, allow_blank=True)
+    v2_debit_account_code = serializers.CharField(max_length=32, required=False, allow_blank=True)
+
+
+class Value3InputSerializer(serializers.Serializer):
+    v3_value_type = serializers.ChoiceField(choices=V3ValueType.choices, required=False)
+    v3_name = serializers.CharField(max_length=80, required=False)
+    v3_currency_code = serializers.CharField(max_length=3, required=False, allow_blank=True)
+    v3_post_rule = serializers.ChoiceField(choices=V3PostRule.choices, required=False)
+    v3_decimal_places = serializers.IntegerField(min_value=0, max_value=3, required=False)
+    v3_balancing_mode = serializers.ChoiceField(choices=V3BalancingMode.choices, required=False)
+    v3_rounding_threshold = serializers.DecimalField(max_digits=18, decimal_places=4, required=False)
+    v3_credit_account_code = serializers.CharField(max_length=32, required=False, allow_blank=True)
+    v3_debit_account_code = serializers.CharField(max_length=32, required=False, allow_blank=True)
+
+
 class BusinessUnitSetupPayloadSerializer(serializers.Serializer):
     header = BusinessUnitAmendSerializer(required=False)
     general_entries = GeneralEntriesInputSerializer(required=False)
+    value1 = Value1InputSerializer(required=False)
+    value2 = Value2InputSerializer(required=False)
+    value3 = Value3InputSerializer(required=False)
     comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+def serialize_currency_values_1_to_3(cfg: BusinessUnitConfig) -> dict:
+    return {
+        "value1": {
+            "v1_name": cfg.v1_name,
+            "v1_currency_code": cfg.v1_currency_code,
+            "v1_post_rule": cfg.v1_post_rule,
+            "v1_decimal_places": cfg.v1_decimal_places,
+            "v1_balancing_mode": cfg.v1_balancing_mode,
+            "v1_rounding_threshold": str(cfg.v1_rounding_threshold),
+            "v1_credit_account_code": cfg.v1_credit_account_code,
+            "v1_debit_account_code": cfg.v1_debit_account_code,
+        },
+        "value2": {
+            "v2_name": cfg.v2_name,
+            "v2_post_rule": cfg.v2_post_rule,
+            "v2_balancing_mode": cfg.v2_balancing_mode,
+            "v2_credit_account_code": cfg.v2_credit_account_code,
+            "v2_debit_account_code": cfg.v2_debit_account_code,
+        },
+        "value3": {
+            "v3_value_type": cfg.v3_value_type,
+            "v3_name": cfg.v3_name,
+            "v3_currency_code": cfg.v3_currency_code,
+            "v3_post_rule": cfg.v3_post_rule,
+            "v3_decimal_places": cfg.v3_decimal_places,
+            "v3_balancing_mode": cfg.v3_balancing_mode,
+            "v3_rounding_threshold": str(cfg.v3_rounding_threshold),
+            "v3_credit_account_code": cfg.v3_credit_account_code,
+            "v3_debit_account_code": cfg.v3_debit_account_code,
+        },
+    }
+
+
+class CurrencyCodeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CurrencyCode
+        fields = ["id", "domain_id", "code", "name", "decimal_places", "is_active"]
+        read_only_fields = ["id", "domain_id"]
+
+
+class CurrencyCodeCreateSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField(required=False, allow_null=True)
+    code = serializers.CharField(max_length=3)
+    name = serializers.CharField(max_length=100)
+    decimal_places = serializers.IntegerField(min_value=0, max_value=3, default=2)
+    is_active = serializers.BooleanField(default=True)
+
+
+class CurrencyPeriodRateSerializer(serializers.ModelSerializer):
+    rate = serializers.DecimalField(max_digits=20, decimal_places=8, coerce_to_string=True)
+
+    class Meta:
+        model = CurrencyPeriodRate
+        fields = ["id", "domain_id", "from_currency", "to_currency", "fiscal_year", "period_number", "rate", "is_active"]
+        read_only_fields = ["id", "domain_id"]
+
+
+class CurrencyPeriodRateCreateSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField(required=False, allow_null=True)
+    from_currency = serializers.CharField(max_length=3)
+    to_currency = serializers.CharField(max_length=3)
+    fiscal_year = serializers.IntegerField(min_value=1900, max_value=2200, default=2026)
+    period_number = serializers.IntegerField(min_value=1, max_value=999)
+    rate = serializers.DecimalField(max_digits=20, decimal_places=8)
+    is_active = serializers.BooleanField(default=True)
+
+
+class CurrencyDailyRateSerializer(serializers.ModelSerializer):
+    rate = serializers.DecimalField(max_digits=20, decimal_places=8, coerce_to_string=True)
+
+    class Meta:
+        model = CurrencyDailyRate
+        fields = ["id", "domain_id", "from_currency", "to_currency", "effective_date", "rate", "is_active"]
+        read_only_fields = ["id", "domain_id"]
+
+
+class CurrencyDailyRateCreateSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField(required=False, allow_null=True)
+    from_currency = serializers.CharField(max_length=3)
+    to_currency = serializers.CharField(max_length=3)
+    effective_date = serializers.DateField()
+    rate = serializers.DecimalField(max_digits=20, decimal_places=8)
+    is_active = serializers.BooleanField(default=True)
+
+
+class AccountReferenceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AccountReference
+        fields = ["id", "domain_id", "business_unit_id", "account_code", "name", "account_type", "is_memo", "is_active"]
+        read_only_fields = ["id", "domain_id"]
+
+
+class AccountReferenceCreateSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField(required=False, allow_null=True)
+    business_unit_id = serializers.UUIDField(required=False, allow_null=True)
+    account_code = serializers.CharField(max_length=32)
+    name = serializers.CharField(max_length=150)
+    account_type = serializers.ChoiceField(choices=AccountTypeChoice.choices, default=AccountTypeChoice.EXPENSE)
+    is_memo = serializers.BooleanField(default=False)
+    is_active = serializers.BooleanField(default=True)
 
 
 def serialize_general_entries(bu: BusinessUnit, cfg: BusinessUnitConfig, user) -> dict:

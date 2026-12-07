@@ -15,11 +15,15 @@ from audit.models import AuditEvent
 from licensing.models import ClientOrganization
 
 from .models import (
+    AccountReference,
     AuditEntityType,
     AuditResult,
     BUAAuditLog,
     BusinessUnit,
     BusinessUnitGroup,
+    CurrencyCode,
+    CurrencyDailyRate,
+    CurrencyPeriodRate,
     DataAccessGroup,
     Domain,
     FinancialCalendar,
@@ -37,6 +41,8 @@ from .permissions import (
     user_capability_map,
 )
 from .serializers import (
+    AccountReferenceCreateSerializer,
+    AccountReferenceSerializer,
     BUAAuditLogSerializer,
     BusinessUnitAmendSerializer,
     BusinessUnitCopySerializer,
@@ -47,12 +53,19 @@ from .serializers import (
     BusinessUnitGroupNodeSerializer,
     BusinessUnitNodeSerializer,
     BusinessUnitSetupPayloadSerializer,
+    CurrencyCodeCreateSerializer,
+    CurrencyCodeSerializer,
+    CurrencyDailyRateCreateSerializer,
+    CurrencyDailyRateSerializer,
+    CurrencyPeriodRateCreateSerializer,
+    CurrencyPeriodRateSerializer,
     DomainNodeSerializer,
     FinancialCalendarCreateSerializer,
     FinancialCalendarSerializer,
     SessionDisconnectSerializer,
     SessionHeartbeatSerializer,
     StatusTransitionSerializer,
+    serialize_currency_values_1_to_3,
     serialize_general_entries,
 )
 from .services import (
@@ -61,6 +74,7 @@ from .services import (
     ConnectionBlockedError,
     amend_business_unit,
     amend_business_unit_group,
+    apply_currency_values_1_to_3,
     apply_general_entries_changes,
     copy_business_unit,
     create_business_unit,
@@ -74,6 +88,11 @@ from .services import (
     sweep_stale_sessions,
     transition_connection_status,
     update_business_unit_setup,
+)
+from .services_currency import (
+    balance_journal_lines,
+    calculate_transaction_line_values,
+    validate_currency_readiness,
 )
 
 
@@ -795,18 +814,29 @@ def _setup_response_payload(bu: BusinessUnit, user) -> dict:
 
     calendars = FinancialCalendar.objects.filter(domain=bu.domain, is_active=True).order_by("-fiscal_year", "code")
     dags = DataAccessGroup.objects.filter(domain=bu.domain, is_active=True).order_by("code")
+    currencies = CurrencyCode.objects.filter(domain=bu.domain, is_active=True).order_by("code")
+    accounts = (
+        AccountReference.objects.filter(domain=bu.domain, is_active=True)
+        .filter(Q(business_unit=bu) | Q(business_unit__isnull=True))
+        .order_by("account_code")
+    )
     archive_candidates = (
         BusinessUnit.objects.filter(domain=bu.domain)
         .exclude(pk=bu.pk)
         .select_related("group")
         .order_by("code")
     )
+    currency_values = serialize_currency_values_1_to_3(cfg)
 
     return {
         "header": BusinessUnitDetailSerializer(bu, context=ctx).data,
         "general_entries": serialize_general_entries(bu, cfg, user),
+        **currency_values,
+        "currency_readiness_issues": validate_currency_readiness(bu, cfg),
         "reference_options": {
             "financial_calendars": FinancialCalendarSerializer(calendars, many=True).data,
+            "currency_codes": CurrencyCodeSerializer(currencies, many=True).data,
+            "accounts": AccountReferenceSerializer(accounts, many=True).data,
             "data_access_groups": [
                 {"id": str(d.id), "code": d.code, "name": d.name} for d in dags
             ],
@@ -857,6 +887,9 @@ class BusinessUnitSetupView(APIView):
                 actor=request.user,
                 header_data=data.get("header"),
                 general_data=data.get("general_entries"),
+                value1_data=data.get("value1"),
+                value2_data=data.get("value2"),
+                value3_data=data.get("value3"),
                 comment=data.get("comment", ""),
                 request=request,
             )
@@ -895,7 +928,16 @@ class BusinessUnitSetupValidateView(APIView):
                 bu=bu,
                 config=cfg,
                 general_data=dict(serializer.validated_data.get("general_entries") or {}),
+                run_clean=False,
             )
+            apply_currency_values_1_to_3(
+                bu=bu,
+                config=cfg,
+                value1_data=serializer.validated_data.get("value1"),
+                value2_data=serializer.validated_data.get("value2"),
+                value3_data=serializer.validated_data.get("value3"),
+            )
+            cfg.full_clean()
         except ConflictError as exc:
             return Response({"valid": False, "detail": exc.message}, status=exc.status_code)
         except ValidationError as exc:
@@ -906,6 +948,7 @@ class BusinessUnitSetupValidateView(APIView):
                 "valid": True,
                 "warnings": warnings,
                 "effective_max_periods": cfg.effective_max_periods,
+                "currency_readiness_issues": validate_currency_readiness(bu, cfg),
             }
         )
 
@@ -956,3 +999,243 @@ class FinancialCalendarListCreateView(APIView):
             is_active=data.get("is_active", True),
         )
         return Response(FinancialCalendarSerializer(cal).data, status=status.HTTP_201_CREATED)
+
+
+# ── Phase 4 Views: Reference Currencies, Rates, Accounts & Calculation Previews ──
+
+
+class CurrencyCodeListCreateView(APIView):
+    def get_permissions(self):
+        return [IsAuthenticated(), CanViewBUADashboard() if self.request.method == "GET" else CanAdministerBUA()]
+
+    def get(self, request):
+        try:
+            domain = _resolve_target_domain(request)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"results": []})
+        qs = CurrencyCode.objects.filter(domain=domain).order_by("code")
+        return Response({"results": CurrencyCodeSerializer(qs, many=True).data})
+
+    def post(self, request):
+        serializer = CurrencyCodeCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            domain = _resolve_target_domain(request, explicit_org_id=data.get("organization_id"))
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"detail": "Domain not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        code = data["code"].strip().upper()
+        if CurrencyCode.objects.filter(domain=domain, code=code).exists():
+            return Response({"detail": f"Currency '{code}' already exists in this Domain."}, status=status.HTTP_409_CONFLICT)
+        try:
+            obj = CurrencyCode.objects.create(
+                domain=domain,
+                code=code,
+                name=data["name"].strip(),
+                decimal_places=data["decimal_places"],
+                is_active=data["is_active"],
+            )
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+        return Response(CurrencyCodeSerializer(obj).data, status=status.HTTP_201_CREATED)
+
+
+class CurrencyPeriodRateListCreateView(APIView):
+    def get_permissions(self):
+        return [IsAuthenticated(), CanViewBUADashboard() if self.request.method == "GET" else CanAdministerBUA()]
+
+    def get(self, request):
+        try:
+            domain = _resolve_target_domain(request)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"results": []})
+        qs = CurrencyPeriodRate.objects.filter(domain=domain)
+        return Response({"results": CurrencyPeriodRateSerializer(qs, many=True).data})
+
+    def post(self, request):
+        serializer = CurrencyPeriodRateCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            domain = _resolve_target_domain(request, explicit_org_id=data.get("organization_id"))
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"detail": "Domain not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            obj, _ = CurrencyPeriodRate.objects.update_or_create(
+                domain=domain,
+                from_currency=data["from_currency"].strip().upper(),
+                to_currency=data["to_currency"].strip().upper(),
+                fiscal_year=data["fiscal_year"],
+                period_number=data["period_number"],
+                defaults={"rate": data["rate"], "is_active": data["is_active"]},
+            )
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+        return Response(CurrencyPeriodRateSerializer(obj).data, status=status.HTTP_201_CREATED)
+
+
+class CurrencyDailyRateListCreateView(APIView):
+    def get_permissions(self):
+        return [IsAuthenticated(), CanViewBUADashboard() if self.request.method == "GET" else CanAdministerBUA()]
+
+    def get(self, request):
+        try:
+            domain = _resolve_target_domain(request)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"results": []})
+        qs = CurrencyDailyRate.objects.filter(domain=domain)
+        return Response({"results": CurrencyDailyRateSerializer(qs, many=True).data})
+
+    def post(self, request):
+        serializer = CurrencyDailyRateCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            domain = _resolve_target_domain(request, explicit_org_id=data.get("organization_id"))
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"detail": "Domain not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            obj, _ = CurrencyDailyRate.objects.update_or_create(
+                domain=domain,
+                from_currency=data["from_currency"].strip().upper(),
+                to_currency=data["to_currency"].strip().upper(),
+                effective_date=data["effective_date"],
+                defaults={"rate": data["rate"], "is_active": data["is_active"]},
+            )
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+        return Response(CurrencyDailyRateSerializer(obj).data, status=status.HTTP_201_CREATED)
+
+
+class AccountReferenceListCreateView(APIView):
+    def get_permissions(self):
+        return [IsAuthenticated(), CanViewBUADashboard() if self.request.method == "GET" else CanAdministerBUA()]
+
+    def get(self, request):
+        try:
+            domain = _resolve_target_domain(request)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"results": []})
+        qs = AccountReference.objects.filter(domain=domain).order_by("account_code")
+        bu_id = request.query_params.get("business_unit_id")
+        if bu_id:
+            qs = qs.filter(Q(business_unit_id=bu_id) | Q(business_unit__isnull=True))
+        return Response({"results": AccountReferenceSerializer(qs, many=True).data})
+
+    def post(self, request):
+        serializer = AccountReferenceCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            domain = _resolve_target_domain(request, explicit_org_id=data.get("organization_id"))
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"detail": "Domain not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        bu = None
+        if data.get("business_unit_id"):
+            bu = BusinessUnit.objects.filter(id=data["business_unit_id"], domain=domain).first()
+            if bu is None:
+                return Response({"detail": "Business unit not found in this Domain."}, status=status.HTTP_400_BAD_REQUEST)
+
+        acct_code = data["account_code"].strip().upper()
+        if AccountReference.objects.filter(domain=domain, business_unit=bu, account_code=acct_code).exists():
+            return Response({"detail": f"Account '{acct_code}' already exists."}, status=status.HTTP_409_CONFLICT)
+        try:
+            obj = AccountReference.objects.create(
+                domain=domain,
+                business_unit=bu,
+                account_code=acct_code,
+                name=data["name"].strip(),
+                account_type=data["account_type"],
+                is_memo=data["is_memo"],
+                is_active=data["is_active"],
+            )
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+        return Response(AccountReferenceSerializer(obj).data, status=status.HTTP_201_CREATED)
+
+
+class CurrencyCalculatePreviewView(APIView):
+    """Calculate transaction currency values (V1/V2/V3) using Decimal engine & Domain rates."""
+
+    permission_classes = [IsAuthenticated, CanViewBUADashboard]
+
+    def post(self, request):
+        bu_id = request.data.get("business_unit_id")
+        bu = scope_business_units_for_user(request.user).filter(id=bu_id).first() if bu_id else None
+        if bu is None:
+            return Response({"detail": "Business unit not found or not authorized."}, status=status.HTTP_404_NOT_FOUND)
+        cfg = get_or_create_bu_config(bu)
+
+        tx_date = None
+        if request.data.get("tx_date"):
+            from datetime import date as date_cls
+            try:
+                tx_date = date_cls.fromisoformat(str(request.data["tx_date"]))
+            except ValueError:
+                return Response({"detail": "Invalid tx_date; expected YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            result = calculate_transaction_line_values(
+                bu=bu,
+                config=cfg,
+                v1_amount=request.data.get("v1_amount"),
+                v2_amount=request.data.get("v2_amount"),
+                v2_currency_code=request.data.get("v2_currency_code"),
+                v3_amount=request.data.get("v3_amount"),
+                tx_date=tx_date,
+                fiscal_year=request.data.get("fiscal_year"),
+                period_number=request.data.get("period_number"),
+            )
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(
+            {
+                "v1_currency_code": result["v1_currency_code"],
+                "v1_amount": str(result["v1_amount"]) if result["v1_amount"] is not None else None,
+                "v2_currency_code": result["v2_currency_code"],
+                "v2_amount": str(result["v2_amount"]) if result["v2_amount"] is not None else None,
+                "v3_currency_code": result["v3_currency_code"],
+                "v3_amount": str(result["v3_amount"]) if result["v3_amount"] is not None else None,
+            }
+        )
+
+
+class JournalBalancePreviewView(APIView):
+    """Evaluate journal lines and perform Automatic rounding-balancing preview when eligible."""
+
+    permission_classes = [IsAuthenticated, CanViewBUADashboard]
+
+    def post(self, request):
+        bu_id = request.data.get("business_unit_id")
+        bu = scope_business_units_for_user(request.user).filter(id=bu_id).first() if bu_id else None
+        if bu is None:
+            return Response({"detail": "Business unit not found or not authorized."}, status=status.HTTP_404_NOT_FOUND)
+        cfg = get_or_create_bu_config(bu)
+        lines = request.data.get("lines")
+        if not isinstance(lines, list):
+            return Response({"detail": "'lines' must be a list of journal lines."}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            result = balance_journal_lines(bu=bu, config=cfg, lines=lines)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+        return Response(result)

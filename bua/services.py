@@ -1060,8 +1060,28 @@ def copy_business_unit(
             dest_cfg, _ = BusinessUnitConfig.objects.get_or_create(business_unit=new_bu)
             for attr in (
                 "pivot_currency",
+                "v1_name",
+                "v1_currency_code",
+                "v1_post_rule",
+                "v1_decimal_places",
+                "v1_balancing_mode",
+                "v1_rounding_threshold",
+                "v1_credit_account_code",
+                "v1_debit_account_code",
+                "v2_name",
                 "v2_post_rule",
+                "v2_balancing_mode",
+                "v2_credit_account_code",
+                "v2_debit_account_code",
                 "v3_value_type",
+                "v3_name",
+                "v3_currency_code",
+                "v3_post_rule",
+                "v3_decimal_places",
+                "v3_balancing_mode",
+                "v3_rounding_threshold",
+                "v3_credit_account_code",
+                "v3_debit_account_code",
                 "primary_budget_ledger",
                 "purchase_commitment_ledger",
                 "expected_revenue_ledger",
@@ -1191,6 +1211,15 @@ def _config_snapshot(bu: BusinessUnit, cfg: BusinessUnitConfig) -> dict:
         "date_separator": cfg.date_separator,
         "archive_to_bu_id": str(cfg.archive_to_bu_id) if cfg.archive_to_bu_id else None,
         "payment_drive_path": cfg.payment_drive_path,
+        "v1_currency_code": cfg.v1_currency_code,
+        "v1_post_rule": cfg.v1_post_rule,
+        "v1_balancing_mode": cfg.v1_balancing_mode,
+        "v2_post_rule": cfg.v2_post_rule,
+        "v2_balancing_mode": cfg.v2_balancing_mode,
+        "v3_value_type": cfg.v3_value_type,
+        "v3_currency_code": cfg.v3_currency_code,
+        "v3_post_rule": cfg.v3_post_rule,
+        "v3_balancing_mode": cfg.v3_balancing_mode,
     }
 
 
@@ -1199,6 +1228,7 @@ def apply_general_entries_changes(
     bu: BusinessUnit,
     config: BusinessUnitConfig,
     general_data: dict,
+    run_clean: bool = True,
 ) -> list[str]:
     """Apply General Entries fields onto BusinessUnitConfig (and BU.data_access_group) and validate."""
     if "data_archived" in general_data:
@@ -1277,8 +1307,78 @@ def apply_general_entries_changes(
         if field in general_data:
             setattr(config, field, general_data[field])
 
-    config.full_clean()
+    if run_clean:
+        config.full_clean()
     return evaluate_payment_drive(config.payment_drive_path)
+
+
+def apply_currency_values_1_to_3(
+    *,
+    bu: BusinessUnit,
+    config: BusinessUnitConfig,
+    value1_data: dict | None = None,
+    value2_data: dict | None = None,
+    value3_data: dict | None = None,
+) -> None:
+    """Apply Value 1, 2, and 3 configuration changes with posted-transaction safeguards."""
+    v1 = dict(value1_data or {})
+    v2 = dict(value2_data or {})
+    v3 = dict(value3_data or {})
+
+    if bu.has_posted_transactions:
+        if "v1_currency_code" in v1 and (v1["v1_currency_code"] or "").strip().upper() != config.v1_currency_code:
+            raise ConflictError("Base Currency (Value 1) cannot be changed after transactions have been posted.")
+        if "v1_decimal_places" in v1 and int(v1["v1_decimal_places"]) < config.v1_decimal_places:
+            raise ConflictError("Base Currency decimal places cannot be reduced after transactions have been posted.")
+        if "v3_value_type" in v3 and config.v3_value_type != "NOT_DEFINED" and v3["v3_value_type"] != config.v3_value_type:
+            raise ConflictError("Value 3 currency type cannot be changed after transactions have been posted.")
+        if "v3_currency_code" in v3 and config.v3_currency_code and (v3["v3_currency_code"] or "").strip().upper() != config.v3_currency_code:
+            raise ConflictError("Value 3 currency code cannot be changed after transactions have been posted.")
+        if "v3_decimal_places" in v3 and int(v3["v3_decimal_places"]) < config.v3_decimal_places:
+            raise ConflictError("Value 3 decimal places cannot be reduced after transactions have been posted.")
+
+    for payload, fields in (
+        (
+            v1,
+            (
+                "v1_name",
+                "v1_currency_code",
+                "v1_post_rule",
+                "v1_decimal_places",
+                "v1_balancing_mode",
+                "v1_rounding_threshold",
+                "v1_credit_account_code",
+                "v1_debit_account_code",
+            ),
+        ),
+        (
+            v2,
+            (
+                "v2_name",
+                "v2_post_rule",
+                "v2_balancing_mode",
+                "v2_credit_account_code",
+                "v2_debit_account_code",
+            ),
+        ),
+        (
+            v3,
+            (
+                "v3_value_type",
+                "v3_name",
+                "v3_currency_code",
+                "v3_post_rule",
+                "v3_decimal_places",
+                "v3_balancing_mode",
+                "v3_rounding_threshold",
+                "v3_credit_account_code",
+                "v3_debit_account_code",
+            ),
+        ),
+    ):
+        for fld in fields:
+            if fld in payload:
+                setattr(config, fld, payload[fld])
 
 
 @transaction.atomic
@@ -1288,10 +1388,13 @@ def update_business_unit_setup(
     actor,
     header_data: dict | None = None,
     general_data: dict | None = None,
+    value1_data: dict | None = None,
+    value2_data: dict | None = None,
+    value3_data: dict | None = None,
     comment: str = "",
     request=None,
 ) -> tuple[BusinessUnit, BusinessUnitConfig, list[str]]:
-    """Persist validated Business Unit Setup (Header + General Entries) with full audit diff."""
+    """Persist validated Business Unit Setup (Header, General Entries, Values 1–3) with audit diff."""
     _ensure_domain_admin_access(actor, bu.domain)
     locked_bu = BusinessUnit.objects.select_for_update().select_related("domain", "group").get(pk=bu.pk)
     config = get_or_create_bu_config(locked_bu)
@@ -1349,8 +1452,19 @@ def update_business_unit_setup(
         if not locked_bu.is_live_environment:
             locked_bu.connection_status = ConnectionStatus.OFFLINE
 
-    warnings = apply_general_entries_changes(bu=locked_bu, config=config, general_data=general_data)
-    if locked_bu.setup_status == SetupStatus.DRAFT and general_data:
+    warnings = apply_general_entries_changes(
+        bu=locked_bu, config=config, general_data=general_data, run_clean=False
+    )
+    apply_currency_values_1_to_3(
+        bu=locked_bu,
+        config=config,
+        value1_data=value1_data,
+        value2_data=value2_data,
+        value3_data=value3_data,
+    )
+    config.full_clean()
+
+    if locked_bu.setup_status == SetupStatus.DRAFT and (general_data or value1_data or value2_data or value3_data):
         locked_bu.setup_status = SetupStatus.INCOMPLETE
 
     now = timezone.now()

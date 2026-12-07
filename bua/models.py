@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -716,6 +717,260 @@ class MonthFormatChoice(models.TextChoices):
     ALPHABETICAL = "ALPHABETICAL", "Alphabetical"
 
 
+class V1PostRule(models.TextChoices):
+    MUST_ENTER = "MUST_ENTER", "Must Be Entered"
+    CALCULATED_IF_NOT_ENTERED = "CALCULATED_IF_NOT_ENTERED", "Calculated If Not Entered"
+
+
+class V1BalancingMode(models.TextChoices):
+    MANUAL = "MANUAL", "Manual"
+    AUTOMATIC = "AUTOMATIC", "Automatic"
+
+
+class V2PostRule(models.TextChoices):
+    UNDEFINED = "UNDEFINED", "Undefined"
+    ONLY_IF_ENTERED = "ONLY_IF_ENTERED", "Only Present If Entered"
+    CALCULATED_IF_NOT_ENTERED = "CALCULATED_IF_NOT_ENTERED", "Calculated If Not Entered"
+
+
+class V2BalancingMode(models.TextChoices):
+    NONE = "NONE", "None"
+    MANUAL = "MANUAL", "Manual"
+
+
+class V3ValueType(models.TextChoices):
+    NOT_DEFINED = "NOT_DEFINED", "Not Defined"
+    SECOND_BASE = "SECOND_BASE", "Second Base Currency"
+    REPORTING = "REPORTING", "Reporting Currency"
+
+
+class V3PostRule(models.TextChoices):
+    UNDEFINED = "UNDEFINED", "Undefined"
+    ALWAYS_CALCULATED = "ALWAYS_CALCULATED", "Always Calculated"
+
+
+class V3BalancingMode(models.TextChoices):
+    NONE = "NONE", "None"
+    AUTOMATIC = "AUTOMATIC", "Automatic"
+
+
+class AccountTypeChoice(models.TextChoices):
+    ASSET = "ASSET", "Asset"
+    LIABILITY = "LIABILITY", "Liability"
+    EQUITY = "EQUITY", "Equity"
+    REVENUE = "REVENUE", "Revenue"
+    EXPENSE = "EXPENSE", "Expense"
+    MEMO = "MEMO", "Memo (Statistical)"
+
+
+class CurrencyCode(models.Model):
+    """Domain-scoped Currency Code definition."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="currency_codes",
+    )
+    code = models.CharField(max_length=3)
+    name = models.CharField(max_length=100)
+    decimal_places = models.PositiveSmallIntegerField(
+        default=2,
+        validators=[MinValueValidator(0), MaxValueValidator(3)],
+    )
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["code"]
+        constraints = [
+            models.UniqueConstraint(fields=["domain", "code"], name="uq_bua_currency_domain_code"),
+        ]
+
+    def __str__(self):
+        return f"{self.code} ({self.name})"
+
+    def clean(self):
+        self.code = (self.code or "").strip().upper()
+        self.name = (self.name or "").strip()
+        if len(self.code) != 3 or not self.code.isalpha():
+            raise ValidationError({"code": "Currency code must be a 3-letter ISO alphabetic code."})
+        if not self.name:
+            raise ValidationError({"name": "Currency name is required."})
+        if not (0 <= int(self.decimal_places) <= 3):
+            raise ValidationError({"decimal_places": "Currency decimal places must be between 0 and 3."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+
+class CurrencyPeriodRate(models.Model):
+    """Domain-scoped period exchange rate between two currencies."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="currency_period_rates",
+    )
+    from_currency = models.CharField(max_length=3)
+    to_currency = models.CharField(max_length=3)
+    fiscal_year = models.PositiveSmallIntegerField(default=2026)
+    period_number = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(999)],
+    )
+    rate = models.DecimalField(max_digits=20, decimal_places=8)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-fiscal_year", "-period_number", "from_currency", "to_currency"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["domain", "from_currency", "to_currency", "fiscal_year", "period_number"],
+                name="uq_bua_period_rate",
+            ),
+        ]
+
+    def clean(self):
+        self.from_currency = (self.from_currency or "").strip().upper()
+        self.to_currency = (self.to_currency or "").strip().upper()
+        if len(self.from_currency) != 3 or len(self.to_currency) != 3:
+            raise ValidationError("Currency codes must be 3 characters.")
+        if self.rate is None or Decimal(self.rate) <= Decimal("0"):
+            raise ValidationError({"rate": "Exchange rate must be greater than zero."})
+        if self.from_currency == self.to_currency and Decimal(self.rate) != Decimal("1"):
+            raise ValidationError({"rate": "Fixed currency conversion to itself must have a rate of 1."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+
+class CurrencyDailyRate(models.Model):
+    """Domain-scoped daily exchange rate between two currencies."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="currency_daily_rates",
+    )
+    from_currency = models.CharField(max_length=3)
+    to_currency = models.CharField(max_length=3)
+    effective_date = models.DateField()
+    rate = models.DecimalField(max_digits=20, decimal_places=8)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-effective_date", "from_currency", "to_currency"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["domain", "from_currency", "to_currency", "effective_date"],
+                name="uq_bua_daily_rate",
+            ),
+        ]
+
+    def clean(self):
+        self.from_currency = (self.from_currency or "").strip().upper()
+        self.to_currency = (self.to_currency or "").strip().upper()
+        if len(self.from_currency) != 3 or len(self.to_currency) != 3:
+            raise ValidationError("Currency codes must be 3 characters.")
+        if self.rate is None or Decimal(self.rate) <= Decimal("0"):
+            raise ValidationError({"rate": "Exchange rate must be greater than zero."})
+        if self.from_currency == self.to_currency and Decimal(self.rate) != Decimal("1"):
+            raise ValidationError({"rate": "Fixed currency conversion to itself must have a rate of 1."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+
+class AccountReference(models.Model):
+    """Lightweight Chart-of-Accounts reference for validating non-Memo balancing accounts."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="account_references",
+    )
+    business_unit = models.ForeignKey(
+        BusinessUnit,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="account_references",
+    )
+    account_code = models.CharField(max_length=32)
+    name = models.CharField(max_length=150)
+    account_type = models.CharField(
+        max_length=20,
+        choices=AccountTypeChoice.choices,
+        default=AccountTypeChoice.EXPENSE,
+    )
+    is_memo = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["account_code"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["domain", "business_unit", "account_code"],
+                name="uq_bua_acct_ref_bu_code",
+            ),
+            models.UniqueConstraint(
+                fields=["domain", "account_code"],
+                condition=Q(business_unit__isnull=True),
+                name="uq_bua_acct_ref_domain_code",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.account_code} - {self.name}"
+
+    def clean(self):
+        self.account_code = (self.account_code or "").strip().upper()
+        self.name = (self.name or "").strip()
+        if self.account_type == AccountTypeChoice.MEMO:
+            self.is_memo = True
+        if self.business_unit_id and self.business_unit.domain_id != self.domain_id:
+            raise ValidationError({"business_unit": "Account reference BU must belong to the same Domain."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+
+def validate_balancing_account(domain: Domain, bu: BusinessUnit, account_code: str, field_name: str) -> None:
+    """Verify a balancing account exists for the BU/Domain, is active, and is NOT a Memo account."""
+    code = (account_code or "").strip().upper()
+    if not code:
+        raise ValidationError({field_name: "Balancing account code is required."})
+    acct = (
+        AccountReference.objects.filter(
+            domain=domain,
+            account_code=code,
+            is_active=True,
+        )
+        .filter(Q(business_unit=bu) | Q(business_unit__isnull=True))
+        .order_by("-business_unit_id")
+        .first()
+    )
+    if acct is None:
+        raise ValidationError(
+            {field_name: f"Balancing account '{code}' does not exist or is inactive in this Business Unit/Domain."}
+        )
+    if acct.is_memo or acct.account_type == AccountTypeChoice.MEMO:
+        raise ValidationError(
+            {field_name: f"Balancing account '{code}' is a Memo account and cannot be used for currency balancing."}
+        )
+
+
 def validate_single_non_numeric_char(value: str, field_label: str, *, allow_space: bool = True) -> str:
     if value is None or len(value) != 1:
         raise ValidationError(f"{field_label} must be a single character.")
@@ -860,13 +1115,81 @@ class BusinessUnitConfig(models.Model):
         related_name="config",
     )
 
-    # Pivot & Currency Configuration Context (populated fully in Phase 4)
+    # Pivot & Currency Configuration Context
     pivot_currency = models.PositiveSmallIntegerField(
         choices=[(1, "Value 1 (Base)"), (2, "Value 2 (Transaction)"), (3, "Value 3 (Second Base)")],
         default=1,
     )
-    v2_post_rule = models.CharField(max_length=32, default="ONLY_IF_ENTERED")
-    v3_value_type = models.CharField(max_length=32, default="NOT_DEFINED")
+
+    # Value 1 — Base Currency
+    v1_name = models.CharField(max_length=80, default="Base Currency")
+    v1_currency_code = models.CharField(max_length=3, blank=True, default="")
+    v1_post_rule = models.CharField(
+        max_length=32,
+        choices=V1PostRule.choices,
+        default=V1PostRule.MUST_ENTER,
+    )
+    v1_decimal_places = models.PositiveSmallIntegerField(
+        default=2,
+        validators=[MinValueValidator(0), MaxValueValidator(3)],
+    )
+    v1_balancing_mode = models.CharField(
+        max_length=20,
+        choices=V1BalancingMode.choices,
+        default=V1BalancingMode.MANUAL,
+    )
+    v1_rounding_threshold = models.DecimalField(
+        max_digits=18,
+        decimal_places=4,
+        default=Decimal("0.0000"),
+    )
+    v1_credit_account_code = models.CharField(max_length=32, blank=True, default="")
+    v1_debit_account_code = models.CharField(max_length=32, blank=True, default="")
+
+    # Value 2 — Transaction Currency
+    v2_name = models.CharField(max_length=80, default="Transaction Currency")
+    v2_post_rule = models.CharField(
+        max_length=32,
+        choices=V2PostRule.choices,
+        default=V2PostRule.ONLY_IF_ENTERED,
+    )
+    v2_balancing_mode = models.CharField(
+        max_length=20,
+        choices=V2BalancingMode.choices,
+        default=V2BalancingMode.NONE,
+    )
+    v2_credit_account_code = models.CharField(max_length=32, blank=True, default="")
+    v2_debit_account_code = models.CharField(max_length=32, blank=True, default="")
+
+    # Value 3 — Second Base or Reporting Currency
+    v3_value_type = models.CharField(
+        max_length=32,
+        choices=V3ValueType.choices,
+        default=V3ValueType.NOT_DEFINED,
+    )
+    v3_name = models.CharField(max_length=80, default="Second Base / Reporting Currency")
+    v3_currency_code = models.CharField(max_length=3, blank=True, default="")
+    v3_post_rule = models.CharField(
+        max_length=32,
+        choices=V3PostRule.choices,
+        default=V3PostRule.UNDEFINED,
+    )
+    v3_decimal_places = models.PositiveSmallIntegerField(
+        default=2,
+        validators=[MinValueValidator(0), MaxValueValidator(3)],
+    )
+    v3_balancing_mode = models.CharField(
+        max_length=20,
+        choices=V3BalancingMode.choices,
+        default=V3BalancingMode.NONE,
+    )
+    v3_rounding_threshold = models.DecimalField(
+        max_digits=18,
+        decimal_places=4,
+        default=Decimal("0.0000"),
+    )
+    v3_credit_account_code = models.CharField(max_length=32, blank=True, default="")
+    v3_debit_account_code = models.CharField(max_length=32, blank=True, default="")
 
     # Options
     primary_budget_ledger = models.CharField(max_length=1, blank=True, choices=BUDGET_LEDGER_CHOICES, default="B")
@@ -1003,6 +1326,114 @@ class BusinessUnitConfig(models.Model):
                 )
 
         evaluate_payment_drive(self.payment_drive_path)
+        self._clean_currency_values_1_to_3()
+
+    def _clean_currency_values_1_to_3(self):
+        """Validate Value 1, Value 2, and Value 3 currency rules and balancing accounts."""
+        self.v1_currency_code = (self.v1_currency_code or "").strip().upper()
+        self.v3_currency_code = (self.v3_currency_code or "").strip().upper()
+        for fld in (
+            "v1_credit_account_code",
+            "v1_debit_account_code",
+            "v2_credit_account_code",
+            "v2_debit_account_code",
+            "v3_credit_account_code",
+            "v3_debit_account_code",
+        ):
+            setattr(self, fld, (getattr(self, fld) or "").strip().upper())
+
+        if self.v1_currency_code:
+            if len(self.v1_currency_code) != 3 or not self.v1_currency_code.isalpha():
+                raise ValidationError({"v1_currency_code": "Base currency code must be a 3-letter ISO code."})
+            if self.business_unit_id:
+                c1 = CurrencyCode.objects.filter(
+                    domain_id=self.business_unit.domain_id,
+                    code=self.v1_currency_code,
+                    is_active=True,
+                ).first()
+                if c1 is None:
+                    raise ValidationError(
+                        {"v1_currency_code": f"Currency code '{self.v1_currency_code}' is not defined/active in this Domain."}
+                    )
+                if int(self.v1_decimal_places) > c1.decimal_places:
+                    raise ValidationError(
+                        {
+                            "v1_decimal_places": (
+                                f"Base currency decimal places ({self.v1_decimal_places}) cannot exceed "
+                                f"{self.v1_currency_code} currency precision ({c1.decimal_places})."
+                            )
+                        }
+                    )
+
+        if not (0 <= int(self.v1_decimal_places) <= 3):
+            raise ValidationError({"v1_decimal_places": "Base currency decimal places must be between 0 and 3."})
+
+        if self.v1_balancing_mode == V1BalancingMode.AUTOMATIC:
+            if not self.v1_currency_code:
+                raise ValidationError({"v1_currency_code": "Base Currency is required before enabling Automatic balancing."})
+            if self.v1_rounding_threshold is None or Decimal(self.v1_rounding_threshold) <= Decimal("0"):
+                raise ValidationError({"v1_rounding_threshold": "Rounding threshold must be greater than 0 for Automatic balancing."})
+            if self.business_unit_id:
+                validate_balancing_account(self.business_unit.domain, self.business_unit, self.v1_credit_account_code, "v1_credit_account_code")
+                validate_balancing_account(self.business_unit.domain, self.business_unit, self.v1_debit_account_code, "v1_debit_account_code")
+
+        # Value 2 balancing accounts (validated when Manual balancing is selected or accounts are supplied)
+        if self.v2_post_rule == V2PostRule.UNDEFINED and self.v2_balancing_mode != V2BalancingMode.NONE:
+            raise ValidationError({"v2_balancing_mode": "Value 2 balancing must be None when Value 2 Post Rule is Undefined."})
+        if self.business_unit_id:
+            if self.v2_balancing_mode == V2BalancingMode.MANUAL:
+                validate_balancing_account(self.business_unit.domain, self.business_unit, self.v2_credit_account_code, "v2_credit_account_code")
+                validate_balancing_account(self.business_unit.domain, self.business_unit, self.v2_debit_account_code, "v2_debit_account_code")
+            else:
+                for acct_field in ("v2_credit_account_code", "v2_debit_account_code"):
+                    if getattr(self, acct_field):
+                        validate_balancing_account(self.business_unit.domain, self.business_unit, getattr(self, acct_field), acct_field)
+
+        # Value 3 rules
+        if not (0 <= int(self.v3_decimal_places) <= 3):
+            raise ValidationError({"v3_decimal_places": "Value 3 decimal places must be between 0 and 3."})
+
+        if self.v3_value_type == V3ValueType.NOT_DEFINED:
+            if self.v3_post_rule != V3PostRule.UNDEFINED:
+                raise ValidationError({"v3_post_rule": "Value 3 post rule must be Undefined when Value 3 is Not Defined."})
+            if self.v3_balancing_mode != V3BalancingMode.NONE:
+                raise ValidationError({"v3_balancing_mode": "Value 3 balancing must be None when Value 3 is Not Defined."})
+        else:
+            if not self.v3_currency_code or len(self.v3_currency_code) != 3 or not self.v3_currency_code.isalpha():
+                raise ValidationError({"v3_currency_code": "Value 3 Currency Code is mandatory when Value 3 is configured."})
+            if self.business_unit_id:
+                c3 = CurrencyCode.objects.filter(
+                    domain_id=self.business_unit.domain_id,
+                    code=self.v3_currency_code,
+                    is_active=True,
+                ).first()
+                if c3 is None:
+                    raise ValidationError(
+                        {"v3_currency_code": f"Currency code '{self.v3_currency_code}' is not defined/active in this Domain."}
+                    )
+                if int(self.v3_decimal_places) > c3.decimal_places:
+                    raise ValidationError(
+                        {
+                            "v3_decimal_places": (
+                                f"Value 3 decimal places ({self.v3_decimal_places}) cannot exceed "
+                                f"{self.v3_currency_code} currency precision ({c3.decimal_places})."
+                            )
+                        }
+                    )
+            if self.v3_value_type == V3ValueType.SECOND_BASE and self.v3_post_rule != V3PostRule.ALWAYS_CALCULATED:
+                raise ValidationError(
+                    {"v3_post_rule": "Second Base Currency must use Always Calculated post rule."}
+                )
+            if self.v3_value_type == V3ValueType.REPORTING and self.v3_balancing_mode == V3BalancingMode.AUTOMATIC:
+                raise ValidationError(
+                    {"v3_balancing_mode": "Automatic balancing is only supported when Value 3 is a Second Base Currency."}
+                )
+            if self.v3_balancing_mode == V3BalancingMode.AUTOMATIC:
+                if self.v3_rounding_threshold is None or Decimal(self.v3_rounding_threshold) <= Decimal("0"):
+                    raise ValidationError({"v3_rounding_threshold": "Value 3 rounding threshold must be greater than 0."})
+                if self.business_unit_id:
+                    validate_balancing_account(self.business_unit.domain, self.business_unit, self.v3_credit_account_code, "v3_credit_account_code")
+                    validate_balancing_account(self.business_unit.domain, self.business_unit, self.v3_debit_account_code, "v3_debit_account_code")
 
     def save(self, *args, **kwargs):
         self.clean()
