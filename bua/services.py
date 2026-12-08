@@ -24,6 +24,7 @@ from audit.models import AuditEvent, AuditLog
 from licensing.models import ClientOrganization
 
 from .models import (
+    AccountReference,
     AuditEntityType,
     AuditResult,
     BUAAuditLog,
@@ -1055,6 +1056,18 @@ def copy_business_unit(
     )
 
     if copy_configuration:
+        for src_acct in AccountReference.objects.filter(domain=domain, business_unit=source_bu, is_active=True):
+            AccountReference.objects.get_or_create(
+                domain=domain,
+                business_unit=new_bu,
+                account_code=src_acct.account_code,
+                defaults={
+                    "name": src_acct.name,
+                    "account_type": src_acct.account_type,
+                    "is_memo": src_acct.is_memo,
+                    "is_active": src_acct.is_active,
+                },
+            )
         src_cfg = BusinessUnitConfig.objects.filter(business_unit=source_bu).first()
         if src_cfg is not None:
             dest_cfg, _ = BusinessUnitConfig.objects.get_or_create(business_unit=new_bu)
@@ -1082,6 +1095,26 @@ def copy_business_unit(
                 "v3_rounding_threshold",
                 "v3_credit_account_code",
                 "v3_debit_account_code",
+                "v4_enabled",
+                "v4_name",
+                "v4_currency_mode",
+                "v4_currency_code",
+                "v4_post_rule",
+                "v4_decimal_places",
+                "v4_balancing_mode",
+                "v4_rounding_threshold",
+                "v4_credit_account_code",
+                "v4_debit_account_code",
+                "v5_enabled",
+                "v5_name",
+                "v5_currency_code",
+                "v5_rate_source_value",
+                "v5_post_rule",
+                "memo_enabled",
+                "memo_name",
+                "memo_unit_label",
+                "memo_post_rule",
+                "memo_decimal_places",
                 "primary_budget_ledger",
                 "purchase_commitment_ledger",
                 "expected_revenue_ledger",
@@ -1220,6 +1253,17 @@ def _config_snapshot(bu: BusinessUnit, cfg: BusinessUnitConfig) -> dict:
         "v3_currency_code": cfg.v3_currency_code,
         "v3_post_rule": cfg.v3_post_rule,
         "v3_balancing_mode": cfg.v3_balancing_mode,
+        "v4_enabled": cfg.v4_enabled,
+        "v4_currency_mode": cfg.v4_currency_mode,
+        "v4_currency_code": cfg.v4_currency_code,
+        "v4_post_rule": cfg.v4_post_rule,
+        "v4_balancing_mode": cfg.v4_balancing_mode,
+        "v5_enabled": cfg.v5_enabled,
+        "v5_currency_code": cfg.v5_currency_code,
+        "v5_rate_source_value": cfg.v5_rate_source_value,
+        "memo_enabled": cfg.memo_enabled,
+        "memo_unit_label": cfg.memo_unit_label,
+        "memo_post_rule": cfg.memo_post_rule,
     }
 
 
@@ -1319,11 +1363,17 @@ def apply_currency_values_1_to_3(
     value1_data: dict | None = None,
     value2_data: dict | None = None,
     value3_data: dict | None = None,
+    value4_data: dict | None = None,
+    value5_data: dict | None = None,
+    memo_data: dict | None = None,
 ) -> None:
-    """Apply Value 1, 2, and 3 configuration changes with posted-transaction safeguards."""
+    """Apply Value 1–5 and Memo configuration changes with posted-transaction safeguards."""
     v1 = dict(value1_data or {})
     v2 = dict(value2_data or {})
     v3 = dict(value3_data or {})
+    v4 = dict(value4_data or {})
+    v5 = dict(value5_data or {})
+    memo = dict(memo_data or {})
 
     if bu.has_posted_transactions:
         if "v1_currency_code" in v1 and (v1["v1_currency_code"] or "").strip().upper() != config.v1_currency_code:
@@ -1336,6 +1386,22 @@ def apply_currency_values_1_to_3(
             raise ConflictError("Value 3 currency code cannot be changed after transactions have been posted.")
         if "v3_decimal_places" in v3 and int(v3["v3_decimal_places"]) < config.v3_decimal_places:
             raise ConflictError("Value 3 decimal places cannot be reduced after transactions have been posted.")
+        if "v4_enabled" in v4 and config.v4_enabled and not bool(v4["v4_enabled"]):
+            raise ConflictError("Enabled Value 4 currency cannot be disabled after transactions have been posted.")
+        if "v4_currency_mode" in v4 and config.v4_enabled and v4["v4_currency_mode"] != config.v4_currency_mode:
+            raise ConflictError("Value 4 currency mode cannot be changed after transactions have been posted.")
+        if "v4_currency_code" in v4 and config.v4_currency_code and (v4["v4_currency_code"] or "").strip().upper() != config.v4_currency_code:
+            raise ConflictError("Value 4 currency code cannot be changed after transactions have been posted.")
+        if "v4_decimal_places" in v4 and int(v4["v4_decimal_places"]) < config.v4_decimal_places:
+            raise ConflictError("Value 4 decimal places cannot be reduced after transactions have been posted.")
+        if "v5_enabled" in v5 and config.v5_enabled and not bool(v5["v5_enabled"]):
+            raise ConflictError("Enabled Value 5 currency cannot be disabled after transactions have been posted.")
+        if "v5_currency_code" in v5 and config.v5_currency_code and (v5["v5_currency_code"] or "").strip().upper() != config.v5_currency_code:
+            raise ConflictError("Value 5 currency code cannot be changed after transactions have been posted.")
+        if "memo_enabled" in memo and config.memo_enabled and not bool(memo["memo_enabled"]):
+            raise ConflictError("Enabled Memo Value cannot be disabled after transactions have been posted.")
+        if "memo_decimal_places" in memo and int(memo["memo_decimal_places"]) < config.memo_decimal_places:
+            raise ConflictError("Memo decimal places cannot be reduced after transactions have been posted.")
 
     for payload, fields in (
         (
@@ -1375,6 +1441,41 @@ def apply_currency_values_1_to_3(
                 "v3_debit_account_code",
             ),
         ),
+        (
+            v4,
+            (
+                "v4_enabled",
+                "v4_name",
+                "v4_currency_mode",
+                "v4_currency_code",
+                "v4_post_rule",
+                "v4_decimal_places",
+                "v4_balancing_mode",
+                "v4_rounding_threshold",
+                "v4_credit_account_code",
+                "v4_debit_account_code",
+            ),
+        ),
+        (
+            v5,
+            (
+                "v5_enabled",
+                "v5_name",
+                "v5_currency_code",
+                "v5_rate_source_value",
+                "v5_post_rule",
+            ),
+        ),
+        (
+            memo,
+            (
+                "memo_enabled",
+                "memo_name",
+                "memo_unit_label",
+                "memo_post_rule",
+                "memo_decimal_places",
+            ),
+        ),
     ):
         for fld in fields:
             if fld in payload:
@@ -1391,10 +1492,13 @@ def update_business_unit_setup(
     value1_data: dict | None = None,
     value2_data: dict | None = None,
     value3_data: dict | None = None,
+    value4_data: dict | None = None,
+    value5_data: dict | None = None,
+    memo_data: dict | None = None,
     comment: str = "",
     request=None,
 ) -> tuple[BusinessUnit, BusinessUnitConfig, list[str]]:
-    """Persist validated Business Unit Setup (Header, General Entries, Values 1–3) with audit diff."""
+    """Persist validated Business Unit Setup (Header, General Entries, Values 1–5 & Memo) with audit diff."""
     _ensure_domain_admin_access(actor, bu.domain)
     locked_bu = BusinessUnit.objects.select_for_update().select_related("domain", "group").get(pk=bu.pk)
     config = get_or_create_bu_config(locked_bu)
@@ -1461,10 +1565,15 @@ def update_business_unit_setup(
         value1_data=value1_data,
         value2_data=value2_data,
         value3_data=value3_data,
+        value4_data=value4_data,
+        value5_data=value5_data,
+        memo_data=memo_data,
     )
     config.full_clean()
 
-    if locked_bu.setup_status == SetupStatus.DRAFT and (general_data or value1_data or value2_data or value3_data):
+    if locked_bu.setup_status == SetupStatus.DRAFT and (
+        general_data or value1_data or value2_data or value3_data or value4_data or value5_data or memo_data
+    ):
         locked_bu.setup_status = SetupStatus.INCOMPLETE
 
     now = timezone.now()

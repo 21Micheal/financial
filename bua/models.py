@@ -754,6 +754,36 @@ class V3BalancingMode(models.TextChoices):
     AUTOMATIC = "AUTOMATIC", "Automatic"
 
 
+class V4CurrencyMode(models.TextChoices):
+    NOT_DEFINED = "NOT_DEFINED", "Not Defined"
+    FIXED = "FIXED", "Fixed Currency"
+    VARIABLE = "VARIABLE", "Variable Currency"
+
+
+class V4PostRule(models.TextChoices):
+    UNDEFINED = "UNDEFINED", "Undefined"
+    ONLY_IF_ENTERED = "ONLY_IF_ENTERED", "Only Present If Entered"
+    CALCULATED_IF_NOT_ENTERED = "CALCULATED_IF_NOT_ENTERED", "Calculated If Not Entered"
+    ALWAYS_CALCULATED = "ALWAYS_CALCULATED", "Always Calculated"
+
+
+class V4BalancingMode(models.TextChoices):
+    NONE = "NONE", "None"
+    MANUAL = "MANUAL", "Manual"
+    AUTOMATIC = "AUTOMATIC", "Automatic"
+
+
+class V5PostRule(models.TextChoices):
+    UNDEFINED = "UNDEFINED", "Undefined"
+    RATE_ONLY = "RATE_ONLY", "Rate Reference Only (No Amount)"
+
+
+class MemoPostRule(models.TextChoices):
+    UNDEFINED = "UNDEFINED", "Undefined"
+    OPTIONAL = "OPTIONAL", "Optional Statistical Entry"
+    REQUIRED_FOR_MEMO_ACCOUNTS = "REQUIRED_FOR_MEMO_ACCOUNTS", "Required on Memo Accounts"
+
+
 class AccountTypeChoice(models.TextChoices):
     ASSET = "ASSET", "Asset"
     LIABILITY = "LIABILITY", "Liability"
@@ -1191,6 +1221,65 @@ class BusinessUnitConfig(models.Model):
     v3_credit_account_code = models.CharField(max_length=32, blank=True, default="")
     v3_debit_account_code = models.CharField(max_length=32, blank=True, default="")
 
+    # Value 4 — Optional Fourth Currency (Fixed or Variable; disabled by default)
+    v4_enabled = models.BooleanField(default=False)
+    v4_name = models.CharField(max_length=80, default="Fourth Currency")
+    v4_currency_mode = models.CharField(
+        max_length=20,
+        choices=V4CurrencyMode.choices,
+        default=V4CurrencyMode.NOT_DEFINED,
+    )
+    v4_currency_code = models.CharField(max_length=3, blank=True, default="")
+    v4_post_rule = models.CharField(
+        max_length=32,
+        choices=V4PostRule.choices,
+        default=V4PostRule.UNDEFINED,
+    )
+    v4_decimal_places = models.PositiveSmallIntegerField(
+        default=2,
+        validators=[MinValueValidator(0), MaxValueValidator(3)],
+    )
+    v4_balancing_mode = models.CharField(
+        max_length=20,
+        choices=V4BalancingMode.choices,
+        default=V4BalancingMode.NONE,
+    )
+    v4_rounding_threshold = models.DecimalField(
+        max_digits=18,
+        decimal_places=4,
+        default=Decimal("0.0000"),
+    )
+    v4_credit_account_code = models.CharField(max_length=32, blank=True, default="")
+    v4_debit_account_code = models.CharField(max_length=32, blank=True, default="")
+
+    # Value 5 — Optional Fifth Currency (Rate-Only Reference, no transaction amount; disabled by default)
+    v5_enabled = models.BooleanField(default=False)
+    v5_name = models.CharField(max_length=80, default="Fifth Currency (Rate Reference)")
+    v5_currency_code = models.CharField(max_length=3, blank=True, default="")
+    v5_rate_source_value = models.PositiveSmallIntegerField(
+        choices=[(1, "Value 1 (Base)"), (2, "Value 2 (Transaction)"), (3, "Value 3 (Second Base)")],
+        default=1,
+    )
+    v5_post_rule = models.CharField(
+        max_length=32,
+        choices=V5PostRule.choices,
+        default=V5PostRule.UNDEFINED,
+    )
+
+    # Memo Value — Optional Statistical/Quantity Value (sign-preserving, non-balancing; disabled by default)
+    memo_enabled = models.BooleanField(default=False)
+    memo_name = models.CharField(max_length=80, default="Memo Value")
+    memo_unit_label = models.CharField(max_length=24, blank=True, default="Units")
+    memo_post_rule = models.CharField(
+        max_length=32,
+        choices=MemoPostRule.choices,
+        default=MemoPostRule.UNDEFINED,
+    )
+    memo_decimal_places = models.PositiveSmallIntegerField(
+        default=2,
+        validators=[MinValueValidator(0), MaxValueValidator(3)],
+    )
+
     # Options
     primary_budget_ledger = models.CharField(max_length=1, blank=True, choices=BUDGET_LEDGER_CHOICES, default="B")
     purchase_commitment_ledger = models.CharField(max_length=1, blank=True, choices=BUDGET_LEDGER_CHOICES, default="")
@@ -1327,6 +1416,7 @@ class BusinessUnitConfig(models.Model):
 
         evaluate_payment_drive(self.payment_drive_path)
         self._clean_currency_values_1_to_3()
+        self._clean_currency_values_4_to_memo()
 
     def _clean_currency_values_1_to_3(self):
         """Validate Value 1, Value 2, and Value 3 currency rules and balancing accounts."""
@@ -1434,6 +1524,113 @@ class BusinessUnitConfig(models.Model):
                 if self.business_unit_id:
                     validate_balancing_account(self.business_unit.domain, self.business_unit, self.v3_credit_account_code, "v3_credit_account_code")
                     validate_balancing_account(self.business_unit.domain, self.business_unit, self.v3_debit_account_code, "v3_debit_account_code")
+
+    def _clean_currency_values_4_to_memo(self):
+        """Validate optional Value 4, rate-only Value 5, and statistical Memo Value rules."""
+        self.v4_currency_code = (self.v4_currency_code or "").strip().upper()
+        self.v5_currency_code = (self.v5_currency_code or "").strip().upper()
+        self.v4_credit_account_code = (self.v4_credit_account_code or "").strip().upper()
+        self.v4_debit_account_code = (self.v4_debit_account_code or "").strip().upper()
+        self.memo_unit_label = (self.memo_unit_label or "").strip() or "Units"
+
+        # ── Value 4 ────────────────────────────────────────────────────────
+        if not (0 <= int(self.v4_decimal_places) <= 3):
+            raise ValidationError({"v4_decimal_places": "Value 4 decimal places must be between 0 and 3."})
+
+        if not self.v4_enabled:
+            if self.v4_currency_mode != V4CurrencyMode.NOT_DEFINED:
+                raise ValidationError({"v4_currency_mode": "Value 4 currency mode must be Not Defined when Value 4 is disabled."})
+            if self.v4_post_rule != V4PostRule.UNDEFINED:
+                raise ValidationError({"v4_post_rule": "Value 4 post rule must be Undefined when Value 4 is disabled."})
+            if self.v4_balancing_mode != V4BalancingMode.NONE:
+                raise ValidationError({"v4_balancing_mode": "Value 4 balancing must be None when Value 4 is disabled."})
+        else:
+            if self.v4_currency_mode == V4CurrencyMode.NOT_DEFINED:
+                raise ValidationError({"v4_currency_mode": "Select Fixed or Variable currency mode when Value 4 is enabled."})
+            if self.v4_post_rule == V4PostRule.UNDEFINED:
+                raise ValidationError({"v4_post_rule": "Select a valid Value 4 post rule when Value 4 is enabled."})
+
+            if self.v4_currency_mode == V4CurrencyMode.FIXED:
+                if not self.v4_currency_code or len(self.v4_currency_code) != 3 or not self.v4_currency_code.isalpha():
+                    raise ValidationError({"v4_currency_code": "Value 4 Currency Code is mandatory for Fixed mode."})
+                if self.business_unit_id:
+                    c4 = CurrencyCode.objects.filter(
+                        domain_id=self.business_unit.domain_id,
+                        code=self.v4_currency_code,
+                        is_active=True,
+                    ).first()
+                    if c4 is None:
+                        raise ValidationError(
+                            {"v4_currency_code": f"Currency code '{self.v4_currency_code}' is not defined/active in this Domain."}
+                        )
+                    if int(self.v4_decimal_places) > c4.decimal_places:
+                        raise ValidationError(
+                            {
+                                "v4_decimal_places": (
+                                    f"Value 4 decimal places ({self.v4_decimal_places}) cannot exceed "
+                                    f"{self.v4_currency_code} currency precision ({c4.decimal_places})."
+                                )
+                            }
+                        )
+            else:
+                # Variable Value 4: cannot fix a currency code, always calculate blindly, or auto-round across mixed currencies
+                if self.v4_currency_code:
+                    raise ValidationError({"v4_currency_code": "Variable Value 4 must not fix a Currency Code."})
+                if self.v4_post_rule == V4PostRule.ALWAYS_CALCULATED:
+                    raise ValidationError(
+                        {"v4_post_rule": "Variable Value 4 supports Only If Entered or Calculated If Not Entered (not Always Calculated)."}
+                    )
+                if self.v4_balancing_mode == V4BalancingMode.AUTOMATIC:
+                    raise ValidationError(
+                        {"v4_balancing_mode": "Variable-set Value 4 balancing only supports None or Manual (Automatic rounding requires Fixed currency)."}
+                    )
+
+            if self.v4_balancing_mode == V4BalancingMode.AUTOMATIC:
+                if self.v4_rounding_threshold is None or Decimal(self.v4_rounding_threshold) <= Decimal("0"):
+                    raise ValidationError({"v4_rounding_threshold": "Value 4 rounding threshold must be greater than 0."})
+            if self.business_unit_id:
+                if self.v4_balancing_mode in (V4BalancingMode.MANUAL, V4BalancingMode.AUTOMATIC):
+                    validate_balancing_account(self.business_unit.domain, self.business_unit, self.v4_credit_account_code, "v4_credit_account_code")
+                    validate_balancing_account(self.business_unit.domain, self.business_unit, self.v4_debit_account_code, "v4_debit_account_code")
+                else:
+                    for acct_field in ("v4_credit_account_code", "v4_debit_account_code"):
+                        if getattr(self, acct_field):
+                            validate_balancing_account(self.business_unit.domain, self.business_unit, getattr(self, acct_field), acct_field)
+
+        # ── Value 5 (Rate-Only Reference, No Transaction Amount) ───────────
+        if not self.v5_enabled:
+            if self.v5_post_rule != V5PostRule.UNDEFINED:
+                raise ValidationError({"v5_post_rule": "Value 5 post rule must be Undefined when Value 5 is disabled."})
+        else:
+            if self.v5_post_rule != V5PostRule.RATE_ONLY:
+                raise ValidationError({"v5_post_rule": "Enabled Value 5 must use Rate Reference Only (No Amount)."})
+            if not self.v5_currency_code or len(self.v5_currency_code) != 3 or not self.v5_currency_code.isalpha():
+                raise ValidationError({"v5_currency_code": "Value 5 Currency Code is mandatory when Value 5 is enabled."})
+            if self.business_unit_id:
+                if not CurrencyCode.objects.filter(
+                    domain_id=self.business_unit.domain_id,
+                    code=self.v5_currency_code,
+                    is_active=True,
+                ).exists():
+                    raise ValidationError(
+                        {"v5_currency_code": f"Currency code '{self.v5_currency_code}' is not defined/active in this Domain."}
+                    )
+            if int(self.v5_rate_source_value) not in (1, 2, 3):
+                raise ValidationError({"v5_rate_source_value": "Value 5 source value must be Value 1, 2, or 3."})
+            if int(self.v5_rate_source_value) == 2 and self.v2_post_rule == V2PostRule.UNDEFINED:
+                raise ValidationError({"v5_rate_source_value": "Value 5 cannot reference Value 2 while Value 2 is Undefined."})
+            if int(self.v5_rate_source_value) == 3 and self.v3_value_type == V3ValueType.NOT_DEFINED:
+                raise ValidationError({"v5_rate_source_value": "Value 5 cannot reference Value 3 while Value 3 is Not Defined."})
+
+        # ── Memo Value (Statistical / Quantity, Sign-Preserving) ───────────
+        if not (0 <= int(self.memo_decimal_places) <= 3):
+            raise ValidationError({"memo_decimal_places": "Memo Value decimal places must be between 0 and 3."})
+        if not self.memo_enabled:
+            if self.memo_post_rule != MemoPostRule.UNDEFINED:
+                raise ValidationError({"memo_post_rule": "Memo post rule must be Undefined when Memo Value is disabled."})
+        else:
+            if self.memo_post_rule == MemoPostRule.UNDEFINED:
+                raise ValidationError({"memo_post_rule": "Select Optional or Required on Memo Accounts when Memo Value is enabled."})
 
     def save(self, *args, **kwargs):
         self.clean()

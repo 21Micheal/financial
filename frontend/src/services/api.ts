@@ -467,12 +467,44 @@ export interface BUAValue3Config {
   v3_debit_account_code: string
 }
 
+export interface BUAValue4Config {
+  v4_enabled: boolean
+  v4_name: string
+  v4_currency_mode: 'NOT_DEFINED' | 'FIXED' | 'VARIABLE'
+  v4_currency_code: string
+  v4_post_rule: 'UNDEFINED' | 'ONLY_IF_ENTERED' | 'CALCULATED_IF_NOT_ENTERED' | 'ALWAYS_CALCULATED'
+  v4_decimal_places: number
+  v4_balancing_mode: 'NONE' | 'MANUAL' | 'AUTOMATIC'
+  v4_rounding_threshold: string
+  v4_credit_account_code: string
+  v4_debit_account_code: string
+}
+
+export interface BUAValue5Config {
+  v5_enabled: boolean
+  v5_name: string
+  v5_currency_code: string
+  v5_rate_source_value: 1 | 2 | 3
+  v5_post_rule: 'UNDEFINED' | 'RATE_ONLY'
+}
+
+export interface BUAMemoConfig {
+  memo_enabled: boolean
+  memo_name: string
+  memo_unit_label: string
+  memo_post_rule: 'UNDEFINED' | 'OPTIONAL' | 'REQUIRED_FOR_MEMO_ACCOUNTS'
+  memo_decimal_places: number
+}
+
 export interface BUASetupResponse {
   header: BUABusinessUnitDetail
   general_entries: BUAGeneralEntries
   value1: BUAValue1Config
   value2: BUAValue2Config
   value3: BUAValue3Config
+  value4: BUAValue4Config
+  value5: BUAValue5Config
+  memo: BUAMemoConfig
   currency_readiness_issues: string[]
   warnings?: string[]
   reference_options: {
@@ -613,6 +645,9 @@ export const buaAPI = {
       value1?: Partial<BUAValue1Config>
       value2?: Partial<BUAValue2Config>
       value3?: Partial<BUAValue3Config>
+      value4?: Partial<BUAValue4Config>
+      value5?: Partial<BUAValue5Config>
+      memo?: Partial<BUAMemoConfig>
       comment?: string
     },
   ) => apiClient.patch<BUASetupResponse>(`/bua/business-units/${buId}/setup/`, payload),

@@ -11,10 +11,14 @@ import {
   type GeneralEntriesFormState,
 } from "../components/bua/GeneralEntriesTab";
 import {
+  MemoTab,
   Value1Tab,
   Value2Tab,
   Value3Tab,
+  Value4Tab,
+  Value5Tab,
   validateValues1To3Client,
+  validateValues4ToMemoClient,
 } from "../components/bua/CurrencyValuesTabs";
 import {
   buaAPI,
@@ -23,11 +27,14 @@ import {
   type BUACurrencyCode,
   type BUAFinancialCalendar,
   type BUAGroupNode,
+  type BUAMemoConfig,
   type BUASetupResponse,
   type BUASetupStatus,
   type BUAValue1Config,
   type BUAValue2Config,
   type BUAValue3Config,
+  type BUAValue4Config,
+  type BUAValue5Config,
 } from "../services/api";
 import { extractApiError } from "../lib/buaValidation";
 import { useAuthStore } from "../store/authStore";
@@ -38,9 +45,9 @@ const SETUP_TABS = [
   { id: "value1", label: "3. Value 1 Entries", implemented: true },
   { id: "value2", label: "4. Value 2 Entries", implemented: true },
   { id: "value3", label: "5. Value 3 Entries", implemented: true },
-  { id: "value4", label: "6. Value 4 Entries", phase: "Phase 5" },
-  { id: "value5", label: "7. Value 5 Entries", phase: "Phase 5" },
-  { id: "memo", label: "8. Memo Value Entries", phase: "Phase 5" },
+  { id: "value4", label: "6. Value 4 Entries", implemented: true },
+  { id: "value5", label: "7. Value 5 Entries", implemented: true },
+  { id: "memo", label: "8. Memo Value Entries", implemented: true },
   { id: "data_access", label: "9. Data Access", phase: "Phase 6" },
 ];
 
@@ -96,13 +103,19 @@ export default function BusinessUnitSetupPage() {
   const [generalForm, setGeneralForm] = useState<GeneralEntriesFormState | null>(null);
   const [initialGeneralForm, setInitialGeneralForm] = useState<GeneralEntriesFormState | null>(null);
 
-  // Tabs 3-5: Value 1, Value 2, Value 3 currency states
+  // Tabs 3-8: Value 1-5 & Memo currency states
   const [v1Form, setV1Form] = useState<BUAValue1Config | null>(null);
   const [initialV1, setInitialV1] = useState<BUAValue1Config | null>(null);
   const [v2Form, setV2Form] = useState<BUAValue2Config | null>(null);
   const [initialV2, setInitialV2] = useState<BUAValue2Config | null>(null);
   const [v3Form, setV3Form] = useState<BUAValue3Config | null>(null);
   const [initialV3, setInitialV3] = useState<BUAValue3Config | null>(null);
+  const [v4Form, setV4Form] = useState<BUAValue4Config | null>(null);
+  const [initialV4, setInitialV4] = useState<BUAValue4Config | null>(null);
+  const [v5Form, setV5Form] = useState<BUAValue5Config | null>(null);
+  const [initialV5, setInitialV5] = useState<BUAValue5Config | null>(null);
+  const [memoForm, setMemoForm] = useState<BUAMemoConfig | null>(null);
+  const [initialMemo, setInitialMemo] = useState<BUAMemoConfig | null>(null);
 
   const hydrateFromSetup = useCallback((data: BUASetupResponse) => {
     setSetupData(data);
@@ -122,6 +135,12 @@ export default function BusinessUnitSetupPage() {
     setInitialV2(data.value2);
     setV3Form(data.value3);
     setInitialV3(data.value3);
+    setV4Form(data.value4);
+    setInitialV4(data.value4);
+    setV5Form(data.value5);
+    setInitialV5(data.value5);
+    setMemoForm(data.memo);
+    setInitialMemo(data.memo);
     setWarnings(data.warnings || data.general_entries.payment_drive_warnings || []);
   }, []);
 
@@ -183,6 +202,26 @@ export default function BusinessUnitSetupPage() {
     );
   }, [bu, v1Form, v2Form, v3Form, generalForm, setupData]);
 
+  const optionalCurrencyErrors = useMemo(() => {
+    if (!bu || !v4Form || !v5Form || !memoForm || !v2Form || !v3Form || !setupData) {
+      return { e4: {}, e5: {}, eMemo: {} };
+    }
+    return validateValues4ToMemoClient(
+      v4Form,
+      v5Form,
+      memoForm,
+      v2Form.v2_post_rule,
+      v3Form.v3_value_type,
+      bu.has_posted_transactions,
+      setupData.value4.v4_enabled,
+      setupData.value4.v4_currency_mode,
+      setupData.value4.v4_decimal_places,
+      setupData.value5.v5_enabled,
+      setupData.memo.memo_enabled,
+      setupData.memo.memo_decimal_places,
+    );
+  }, [bu, v4Form, v5Form, memoForm, v2Form, v3Form, setupData]);
+
   const isHeaderDirty =
     bu != null &&
     (name !== bu.name ||
@@ -200,17 +239,24 @@ export default function BusinessUnitSetupPage() {
   const isV1Dirty = v1Form != null && initialV1 != null && JSON.stringify(v1Form) !== JSON.stringify(initialV1);
   const isV2Dirty = v2Form != null && initialV2 != null && JSON.stringify(v2Form) !== JSON.stringify(initialV2);
   const isV3Dirty = v3Form != null && initialV3 != null && JSON.stringify(v3Form) !== JSON.stringify(initialV3);
+  const isV4Dirty = v4Form != null && initialV4 != null && JSON.stringify(v4Form) !== JSON.stringify(initialV4);
+  const isV5Dirty = v5Form != null && initialV5 != null && JSON.stringify(v5Form) !== JSON.stringify(initialV5);
+  const isMemoDirty = memoForm != null && initialMemo != null && JSON.stringify(memoForm) !== JSON.stringify(initialMemo);
 
-  const isDirty = isHeaderDirty || isGeneralDirty || isV1Dirty || isV2Dirty || isV3Dirty;
+  const isDirty =
+    isHeaderDirty || isGeneralDirty || isV1Dirty || isV2Dirty || isV3Dirty || isV4Dirty || isV5Dirty || isMemoDirty;
   const totalErrors =
     Object.keys(headerErrors).length +
     Object.keys(generalErrors).length +
     Object.keys(currencyErrors.e1).length +
     Object.keys(currencyErrors.e2).length +
-    Object.keys(currencyErrors.e3).length;
+    Object.keys(currencyErrors.e3).length +
+    Object.keys(optionalCurrencyErrors.e4).length +
+    Object.keys(optionalCurrencyErrors.e5).length +
+    Object.keys(optionalCurrencyErrors.eMemo).length;
 
   const buildPayload = () => {
-    if (!bu || !generalForm || !v1Form || !v2Form || !v3Form) return {};
+    if (!bu || !generalForm || !v1Form || !v2Form || !v3Form || !v4Form || !v5Form || !memoForm) return {};
     return {
       header: {
         name: name.trim(),
@@ -246,6 +292,9 @@ export default function BusinessUnitSetupPage() {
       value1: v1Form,
       value2: v2Form,
       value3: v3Form,
+      value4: v4Form,
+      value5: v5Form,
+      memo: memoForm,
       comment: comment.trim() || "Updated Business Unit Setup",
     };
   };
@@ -351,7 +400,7 @@ export default function BusinessUnitSetupPage() {
           <div className="border border-[#C8CDD2] bg-white p-12 text-center text-sm text-slate-500">
             Loading Business Unit Setup...
           </div>
-        ) : !bu || !setupData || !generalForm || !v1Form || !v2Form || !v3Form ? (
+        ) : !bu || !setupData || !generalForm || !v1Form || !v2Form || !v3Form || !v4Form || !v5Form || !memoForm ? (
           <p className="text-sm font-medium text-red-700">
             {error || "Business unit not found."}
           </p>
@@ -430,13 +479,22 @@ export default function BusinessUnitSetupPage() {
                       ? Object.keys(currencyErrors.e2).length
                       : tab.id === "value3"
                       ? Object.keys(currencyErrors.e3).length
+                      : tab.id === "value4"
+                      ? Object.keys(optionalCurrencyErrors.e4).length
+                      : tab.id === "value5"
+                      ? Object.keys(optionalCurrencyErrors.e5).length
+                      : tab.id === "memo"
+                      ? Object.keys(optionalCurrencyErrors.eMemo).length
                       : 0;
                   const tabDirty =
                     (tab.id === "header" && isHeaderDirty) ||
                     (tab.id === "general" && isGeneralDirty) ||
                     (tab.id === "value1" && isV1Dirty) ||
                     (tab.id === "value2" && isV2Dirty) ||
-                    (tab.id === "value3" && isV3Dirty);
+                    (tab.id === "value3" && isV3Dirty) ||
+                    (tab.id === "value4" && isV4Dirty) ||
+                    (tab.id === "value5" && isV5Dirty) ||
+                    (tab.id === "memo" && isMemoDirty);
 
                   return (
                     <button
@@ -633,7 +691,45 @@ export default function BusinessUnitSetupPage() {
                 />
               )}
 
-              {!["header", "general", "value1", "value2", "value3"].includes(selectedTab) && (
+              {selectedTab === "value4" && (
+                <Value4Tab
+                  form={v4Form}
+                  currencies={setupData.reference_options.currency_codes}
+                  accounts={setupData.reference_options.accounts}
+                  organizationId={bu.organization_id}
+                  businessUnitId={bu.id}
+                  canAdmin={canAdmin}
+                  errors={optionalCurrencyErrors.e4}
+                  onChange={(patch) => setV4Form((prev) => (prev ? { ...prev, ...patch } : prev))}
+                  onCurrencyCreated={handleCurrencyCreated}
+                  onAccountCreated={handleAccountCreated}
+                />
+              )}
+
+              {selectedTab === "value5" && (
+                <Value5Tab
+                  form={v5Form}
+                  currencies={setupData.reference_options.currency_codes}
+                  v2PostRule={v2Form.v2_post_rule}
+                  v3ValueType={v3Form.v3_value_type}
+                  organizationId={bu.organization_id}
+                  canAdmin={canAdmin}
+                  errors={optionalCurrencyErrors.e5}
+                  onChange={(patch) => setV5Form((prev) => (prev ? { ...prev, ...patch } : prev))}
+                  onCurrencyCreated={handleCurrencyCreated}
+                />
+              )}
+
+              {selectedTab === "memo" && (
+                <MemoTab
+                  form={memoForm}
+                  canAdmin={canAdmin}
+                  errors={optionalCurrencyErrors.eMemo}
+                  onChange={(patch) => setMemoForm((prev) => (prev ? { ...prev, ...patch } : prev))}
+                />
+              )}
+
+              {!["header", "general", "value1", "value2", "value3", "value4", "value5", "memo"].includes(selectedTab) && (
                 <div className="p-8 text-center text-sm text-slate-600">
                   <p className="font-semibold text-[#182332]">
                     {SETUP_TABS.find((t) => t.id === selectedTab)?.label}
@@ -645,7 +741,7 @@ export default function BusinessUnitSetupPage() {
                 </div>
               )}
 
-              {canAdmin && ["header", "general", "value1", "value2", "value3"].includes(selectedTab) && (
+              {canAdmin && ["header", "general", "value1", "value2", "value3", "value4", "value5", "memo"].includes(selectedTab) && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#C8CDD2] bg-[#F6F8FC] px-6 py-3">
                   <input
                     maxLength={255}

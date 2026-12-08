@@ -21,6 +21,7 @@ from .models import (
     FinancialCalendar,
     GroupType,
     MAX_BUSINESS_UNITS_PER_GROUP,
+    MemoPostRule,
     MonthFormatChoice,
     SetupStatus,
     V1BalancingMode,
@@ -30,6 +31,10 @@ from .models import (
     V3BalancingMode,
     V3PostRule,
     V3ValueType,
+    V4BalancingMode,
+    V4CurrencyMode,
+    V4PostRule,
+    V5PostRule,
     validate_bu_code,
 )
 from .permissions import is_bua_admin
@@ -560,12 +565,44 @@ class Value3InputSerializer(serializers.Serializer):
     v3_debit_account_code = serializers.CharField(max_length=32, required=False, allow_blank=True)
 
 
+class Value4InputSerializer(serializers.Serializer):
+    v4_enabled = serializers.BooleanField(required=False)
+    v4_name = serializers.CharField(max_length=80, required=False)
+    v4_currency_mode = serializers.ChoiceField(choices=V4CurrencyMode.choices, required=False)
+    v4_currency_code = serializers.CharField(max_length=3, required=False, allow_blank=True)
+    v4_post_rule = serializers.ChoiceField(choices=V4PostRule.choices, required=False)
+    v4_decimal_places = serializers.IntegerField(min_value=0, max_value=3, required=False)
+    v4_balancing_mode = serializers.ChoiceField(choices=V4BalancingMode.choices, required=False)
+    v4_rounding_threshold = serializers.DecimalField(max_digits=18, decimal_places=4, required=False)
+    v4_credit_account_code = serializers.CharField(max_length=32, required=False, allow_blank=True)
+    v4_debit_account_code = serializers.CharField(max_length=32, required=False, allow_blank=True)
+
+
+class Value5InputSerializer(serializers.Serializer):
+    v5_enabled = serializers.BooleanField(required=False)
+    v5_name = serializers.CharField(max_length=80, required=False)
+    v5_currency_code = serializers.CharField(max_length=3, required=False, allow_blank=True)
+    v5_rate_source_value = serializers.ChoiceField(choices=[1, 2, 3], required=False)
+    v5_post_rule = serializers.ChoiceField(choices=V5PostRule.choices, required=False)
+
+
+class MemoInputSerializer(serializers.Serializer):
+    memo_enabled = serializers.BooleanField(required=False)
+    memo_name = serializers.CharField(max_length=80, required=False)
+    memo_unit_label = serializers.CharField(max_length=24, required=False, allow_blank=True)
+    memo_post_rule = serializers.ChoiceField(choices=MemoPostRule.choices, required=False)
+    memo_decimal_places = serializers.IntegerField(min_value=0, max_value=3, required=False)
+
+
 class BusinessUnitSetupPayloadSerializer(serializers.Serializer):
     header = BusinessUnitAmendSerializer(required=False)
     general_entries = GeneralEntriesInputSerializer(required=False)
     value1 = Value1InputSerializer(required=False)
     value2 = Value2InputSerializer(required=False)
     value3 = Value3InputSerializer(required=False)
+    value4 = Value4InputSerializer(required=False)
+    value5 = Value5InputSerializer(required=False)
+    memo = MemoInputSerializer(required=False)
     comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
 
 
@@ -598,6 +635,32 @@ def serialize_currency_values_1_to_3(cfg: BusinessUnitConfig) -> dict:
             "v3_rounding_threshold": str(cfg.v3_rounding_threshold),
             "v3_credit_account_code": cfg.v3_credit_account_code,
             "v3_debit_account_code": cfg.v3_debit_account_code,
+        },
+        "value4": {
+            "v4_enabled": cfg.v4_enabled,
+            "v4_name": cfg.v4_name,
+            "v4_currency_mode": cfg.v4_currency_mode,
+            "v4_currency_code": cfg.v4_currency_code,
+            "v4_post_rule": cfg.v4_post_rule,
+            "v4_decimal_places": cfg.v4_decimal_places,
+            "v4_balancing_mode": cfg.v4_balancing_mode,
+            "v4_rounding_threshold": str(cfg.v4_rounding_threshold),
+            "v4_credit_account_code": cfg.v4_credit_account_code,
+            "v4_debit_account_code": cfg.v4_debit_account_code,
+        },
+        "value5": {
+            "v5_enabled": cfg.v5_enabled,
+            "v5_name": cfg.v5_name,
+            "v5_currency_code": cfg.v5_currency_code,
+            "v5_rate_source_value": cfg.v5_rate_source_value,
+            "v5_post_rule": cfg.v5_post_rule,
+        },
+        "memo": {
+            "memo_enabled": cfg.memo_enabled,
+            "memo_name": cfg.memo_name,
+            "memo_unit_label": cfg.memo_unit_label,
+            "memo_post_rule": cfg.memo_post_rule,
+            "memo_decimal_places": cfg.memo_decimal_places,
         },
     }
 

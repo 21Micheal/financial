@@ -1404,3 +1404,390 @@ class BUAPhase4Tests(TestCase):
             format="json",
         )
         self.assertEqual(r_single.status_code, 400)
+
+
+class BUAPhase5Tests(TestCase):
+    """Tests for Phase 5: Optional Values 4 and 5, and Memo Value configuration & engine."""
+
+    def setUp(self):
+        from datetime import date
+        from decimal import Decimal
+        from bua.models import (
+            AccountReference,
+            AccountTypeChoice,
+            CurrencyCode,
+            CurrencyDailyRate,
+            CurrencyPeriodRate,
+        )
+
+        self.client = APIClient()
+        self.org = ClientOrganization.objects.create(
+            name="Acme Corp", code="acme", contact_email="ops@acme.test"
+        )
+        self.domain = get_or_create_domain_for_organization(self.org)
+        self.admin = User.objects.create_user(
+            email="admin5@acme.test",
+            password="secret-pass-123",
+            first_name="Ada",
+            last_name="Admin",
+            role=Role.ADMIN,
+            organization=self.org,
+        )
+        self.live_grp = BusinessUnitGroup.objects.create(
+            domain=self.domain,
+            code="LIVE-1",
+            name="Live Group",
+            group_type=GroupType.LIVE,
+            connection_status=ConnectionStatus.ONLINE,
+        )
+        self.bu = BusinessUnit.objects.create(
+            domain=self.domain,
+            group=self.live_grp,
+            code="FIN",
+            name="Finance HQ",
+            connection_status=ConnectionStatus.ONLINE,
+        )
+        CurrencyCode.objects.create(domain=self.domain, code="USD", name="US Dollar", decimal_places=2)
+        CurrencyCode.objects.create(domain=self.domain, code="EUR", name="Euro", decimal_places=2)
+        CurrencyCode.objects.create(domain=self.domain, code="GBP", name="British Pound", decimal_places=2)
+        CurrencyPeriodRate.objects.create(
+            domain=self.domain,
+            from_currency="USD",
+            to_currency="EUR",
+            fiscal_year=2026,
+            period_number=1,
+            rate=Decimal("0.92000000"),
+        )
+        CurrencyDailyRate.objects.create(
+            domain=self.domain,
+            from_currency="USD",
+            to_currency="GBP",
+            effective_date=date(2026, 3, 1),
+            rate=Decimal("0.79000000"),
+        )
+        AccountReference.objects.create(
+            domain=self.domain,
+            business_unit=self.bu,
+            account_code="9901",
+            name="Rounding Gain",
+            account_type=AccountTypeChoice.REVENUE,
+        )
+        AccountReference.objects.create(
+            domain=self.domain,
+            business_unit=self.bu,
+            account_code="9902",
+            name="Rounding Loss",
+            account_type=AccountTypeChoice.EXPENSE,
+        )
+        AccountReference.objects.create(
+            domain=self.domain,
+            business_unit=self.bu,
+            account_code="MEMO1",
+            name="Statistical Hours",
+            account_type=AccountTypeChoice.MEMO,
+            is_memo=True,
+        )
+
+    def test_optional_defaults_pivot_exclusion_posted_guards_and_copy(self):
+        self.client.force_authenticate(user=self.admin)
+
+        # Disabled by default
+        init_setup = self.client.get(f"/api/v1/bua/business-units/{self.bu.id}/setup/")
+        self.assertEqual(init_setup.status_code, 200)
+        self.assertFalse(init_setup.data["value4"]["v4_enabled"])
+        self.assertFalse(init_setup.data["value5"]["v5_enabled"])
+        self.assertFalse(init_setup.data["memo"]["memo_enabled"])
+
+        # Values 4 and 5 cannot be selected as Pivot Currency
+        for bad_pivot in (4, 5):
+            r_piv = self.client.patch(
+                f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+                {"general_entries": {"pivot_currency": bad_pivot}},
+                format="json",
+            )
+            self.assertEqual(r_piv.status_code, 400)
+
+        # Configure V1 + optional V4 (Fixed EUR), V5 (Rate-only GBP), Memo (Hours)
+        r_save = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {
+                "value1": {"v1_currency_code": "USD", "v1_decimal_places": 2},
+                "value4": {
+                    "v4_enabled": True,
+                    "v4_currency_mode": "FIXED",
+                    "v4_currency_code": "EUR",
+                    "v4_post_rule": "ALWAYS_CALCULATED",
+                    "v4_decimal_places": 2,
+                    "v4_balancing_mode": "AUTOMATIC",
+                    "v4_rounding_threshold": "0.0500",
+                    "v4_credit_account_code": "9901",
+                    "v4_debit_account_code": "9902",
+                },
+                "value5": {
+                    "v5_enabled": True,
+                    "v5_currency_code": "GBP",
+                    "v5_rate_source_value": 1,
+                    "v5_post_rule": "RATE_ONLY",
+                },
+                "memo": {
+                    "memo_enabled": True,
+                    "memo_name": "Billable Hours",
+                    "memo_unit_label": "Hours",
+                    "memo_post_rule": "OPTIONAL",
+                    "memo_decimal_places": 2,
+                },
+            },
+            format="json",
+        )
+        self.assertEqual(r_save.status_code, 200, r_save.data)
+        self.assertEqual(r_save.data["currency_readiness_issues"], [])
+
+        # Copy configuration preserves V4/V5/Memo settings
+        r_copy = self.client.post(
+            "/api/v1/bua/business-units/copy/",
+            {
+                "source_business_unit_id": str(self.bu.id),
+                "destination_group_id": str(self.live_grp.id),
+                "new_code": "CP5",
+                "new_name": "Phase 5 Copy",
+                "copy_configuration": True,
+                "copy_transaction_data": False,
+            },
+            format="json",
+        )
+        self.assertEqual(r_copy.status_code, 201, r_copy.data)
+        copy_setup = self.client.get(f"/api/v1/bua/business-units/{r_copy.data['id']}/setup/")
+        self.assertTrue(copy_setup.data["value4"]["v4_enabled"])
+        self.assertEqual(copy_setup.data["value4"]["v4_currency_code"], "EUR")
+        self.assertTrue(copy_setup.data["value5"]["v5_enabled"])
+        self.assertEqual(copy_setup.data["value5"]["v5_currency_code"], "GBP")
+        self.assertTrue(copy_setup.data["memo"]["memo_enabled"])
+        self.assertEqual(copy_setup.data["memo"]["memo_unit_label"], "Hours")
+
+        # Posted transaction immutability guards
+        self.bu.has_posted_transactions = True
+        self.bu.save(update_fields=["has_posted_transactions"])
+        for payload in (
+            {"value4": {"v4_enabled": False, "v4_currency_mode": "NOT_DEFINED", "v4_currency_code": "", "v4_post_rule": "UNDEFINED", "v4_balancing_mode": "NONE"}},
+            {"value4": {"v4_currency_mode": "VARIABLE", "v4_currency_code": "", "v4_post_rule": "ONLY_IF_ENTERED", "v4_balancing_mode": "MANUAL"}},
+            {"value4": {"v4_decimal_places": 1}},
+            {"value5": {"v5_enabled": False, "v5_post_rule": "UNDEFINED"}},
+            {"value5": {"v5_currency_code": "EUR"}},
+            {"memo": {"memo_enabled": False, "memo_post_rule": "UNDEFINED"}},
+            {"memo": {"memo_decimal_places": 0}},
+        ):
+            resp = self.client.patch(
+                f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+                payload,
+                format="json",
+            )
+            self.assertEqual(resp.status_code, 409, f"Expected 409 for {payload}, got {resp.data}")
+
+    def test_value4_fixed_and_variable_set_balancing_rules(self):
+        self.client.force_authenticate(user=self.admin)
+
+        # Variable V4 rejects AUTOMATIC balancing, ALWAYS_CALCULATED, and fixed code
+        for bad_v4 in (
+            {"v4_enabled": True, "v4_currency_mode": "VARIABLE", "v4_post_rule": "ONLY_IF_ENTERED", "v4_balancing_mode": "AUTOMATIC", "v4_rounding_threshold": "0.0500", "v4_credit_account_code": "9901", "v4_debit_account_code": "9902"},
+            {"v4_enabled": True, "v4_currency_mode": "VARIABLE", "v4_post_rule": "ALWAYS_CALCULATED", "v4_balancing_mode": "NONE"},
+            {"v4_enabled": True, "v4_currency_mode": "VARIABLE", "v4_currency_code": "EUR", "v4_post_rule": "ONLY_IF_ENTERED", "v4_balancing_mode": "NONE"},
+            {"v4_enabled": True, "v4_currency_mode": "VARIABLE", "v4_post_rule": "ONLY_IF_ENTERED", "v4_balancing_mode": "MANUAL", "v4_credit_account_code": "MEMO1", "v4_debit_account_code": "9902"},
+        ):
+            r_bad = self.client.patch(
+                f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+                {"value1": {"v1_currency_code": "USD"}, "value4": bad_v4},
+                format="json",
+            )
+            self.assertEqual(r_bad.status_code, 400, f"Expected 400 for {bad_v4}, got {r_bad.data}")
+
+        # Configure Variable V4 with Manual balancing
+        r_var = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {
+                "value1": {"v1_currency_code": "USD"},
+                "value2": {"v2_post_rule": "UNDEFINED"},
+                "value4": {
+                    "v4_enabled": True,
+                    "v4_currency_mode": "VARIABLE",
+                    "v4_currency_code": "",
+                    "v4_post_rule": "ONLY_IF_ENTERED",
+                    "v4_balancing_mode": "MANUAL",
+                    "v4_credit_account_code": "9901",
+                    "v4_debit_account_code": "9902",
+                },
+            },
+            format="json",
+        )
+        self.assertEqual(r_var.status_code, 200, r_var.data)
+
+        r_unbal = self.client.post(
+            "/api/v1/bua/currencies/balance-preview/",
+            {
+                "business_unit_id": str(self.bu.id),
+                "lines": [
+                    {"account_code": "1000", "v1_amount": "100.00", "v4_amount": "80.00", "v4_currency_code": "GBP"},
+                    {"account_code": "2000", "v1_amount": "-100.00", "v4_amount": "-75.00", "v4_currency_code": "GBP"},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(r_unbal.status_code, 400)
+
+        # Switch V4 to FIXED (EUR) with AUTOMATIC rounding balancing
+        r_fix = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {
+                "value1": {"v1_currency_code": "USD", "v1_balancing_mode": "MANUAL"},
+                "value4": {
+                    "v4_enabled": True,
+                    "v4_currency_mode": "FIXED",
+                    "v4_currency_code": "EUR",
+                    "v4_post_rule": "ALWAYS_CALCULATED",
+                    "v4_decimal_places": 2,
+                    "v4_balancing_mode": "AUTOMATIC",
+                    "v4_rounding_threshold": "0.0500",
+                    "v4_credit_account_code": "9901",
+                    "v4_debit_account_code": "9902",
+                },
+            },
+            format="json",
+        )
+        self.assertEqual(r_fix.status_code, 200, r_fix.data)
+
+        r_calc = self.client.post(
+            "/api/v1/bua/currencies/calculate-preview/",
+            {"business_unit_id": str(self.bu.id), "v1_amount": "100.00", "tx_date": "2026-03-05"},
+            format="json",
+        )
+        self.assertEqual(r_calc.status_code, 200, r_calc.data)
+        self.assertEqual(r_calc.data["v4_currency_code"], "EUR")
+        self.assertEqual(r_calc.data["v4_amount"], "92.00")
+
+        r_bal = self.client.post(
+            "/api/v1/bua/currencies/balance-preview/",
+            {
+                "business_unit_id": str(self.bu.id),
+                "lines": [
+                    {"account_code": "1000", "v1_amount": "100.00", "v4_amount": "92.02"},
+                    {"account_code": "2000", "v1_amount": "-100.00", "v4_amount": "-92.00"},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(r_bal.status_code, 200, r_bal.data)
+        self.assertEqual(r_bal.data["final_totals"]["v4"], "0.00")
+        self.assertEqual(len(r_bal.data["generated_rounding_lines"]), 1)
+        self.assertEqual(r_bal.data["generated_rounding_lines"][0]["balancing_slot"], "Value 4")
+        self.assertEqual(r_bal.data["generated_rounding_lines"][0]["v4_amount"], "-0.02")
+
+    def test_value5_rate_only_and_memo_sign_preservation(self):
+        self.client.force_authenticate(user=self.admin)
+
+        # Value 5 cannot reference Value 3 while Value 3 is Not Defined
+        r_bad_v5 = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {
+                "value1": {"v1_currency_code": "USD"},
+                "value5": {"v5_enabled": True, "v5_currency_code": "GBP", "v5_rate_source_value": 3, "v5_post_rule": "RATE_ONLY"},
+            },
+            format="json",
+        )
+        self.assertEqual(r_bad_v5.status_code, 400)
+
+        # Configure V5 (GBP, rate from V1 USD) & Memo (Required on Memo Accounts)
+        r_cfg = self.client.patch(
+            f"/api/v1/bua/business-units/{self.bu.id}/setup/",
+            {
+                "value1": {"v1_currency_code": "USD"},
+                "value2": {"v2_post_rule": "UNDEFINED"},
+                "value5": {"v5_enabled": True, "v5_currency_code": "GBP", "v5_rate_source_value": 1, "v5_post_rule": "RATE_ONLY"},
+                "memo": {
+                    "memo_enabled": True,
+                    "memo_name": "Statistical Hours",
+                    "memo_unit_label": "Hours",
+                    "memo_post_rule": "REQUIRED_FOR_MEMO_ACCOUNTS",
+                    "memo_decimal_places": 2,
+                },
+            },
+            format="json",
+        )
+        self.assertEqual(r_cfg.status_code, 200, r_cfg.data)
+
+        # Value 5 rejects transaction amounts in both calculate-preview and balance-preview
+        r_v5_amt = self.client.post(
+            "/api/v1/bua/currencies/calculate-preview/",
+            {"business_unit_id": str(self.bu.id), "v1_amount": "100.00", "v5_amount": "79.00"},
+            format="json",
+        )
+        self.assertEqual(r_v5_amt.status_code, 400)
+
+        r_v5_bal_amt = self.client.post(
+            "/api/v1/bua/currencies/balance-preview/",
+            {
+                "business_unit_id": str(self.bu.id),
+                "lines": [
+                    {"account_code": "1000", "v1_amount": "100.00", "v5_amount": "79.00"},
+                    {"account_code": "2000", "v1_amount": "-100.00"},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(r_v5_bal_amt.status_code, 400)
+
+        # Value 5 returns reference rate only (v5_amount=None), and Memo enforces MEMO1 + preserves debit/credit sign
+        r_req_memo = self.client.post(
+            "/api/v1/bua/currencies/calculate-preview/",
+            {"business_unit_id": str(self.bu.id), "v1_amount": "100.00", "account_code": "MEMO1"},
+            format="json",
+        )
+        self.assertEqual(r_req_memo.status_code, 400)
+
+        r_dr = self.client.post(
+            "/api/v1/bua/currencies/calculate-preview/",
+            {
+                "business_unit_id": str(self.bu.id),
+                "v1_amount": "100.00",
+                "memo_amount": "12.5",
+                "account_code": "MEMO1",
+                "debit_credit": "D",
+                "tx_date": "2026-03-05",
+            },
+            format="json",
+        )
+        self.assertEqual(r_dr.status_code, 200, r_dr.data)
+        self.assertEqual(r_dr.data["v5_currency_code"], "GBP")
+        self.assertEqual(r_dr.data["v5_reference_rate"], "0.79000000")
+        self.assertIsNone(r_dr.data["v5_amount"])
+        self.assertEqual(r_dr.data["memo_amount"], "12.50")
+        self.assertEqual(r_dr.data["memo_unit_label"], "Hours")
+
+        r_cr = self.client.post(
+            "/api/v1/bua/currencies/calculate-preview/",
+            {
+                "business_unit_id": str(self.bu.id),
+                "v1_amount": "-100.00",
+                "memo_amount": "4.25",
+                "debit_credit": "C",
+                "tx_date": "2026-03-05",
+            },
+            format="json",
+        )
+        self.assertEqual(r_cr.status_code, 200, r_cr.data)
+        self.assertEqual(r_cr.data["memo_amount"], "-4.25")
+
+        # Statistical Memo totals preserve net sign and do not fail balancing checks
+        r_memo_bal = self.client.post(
+            "/api/v1/bua/currencies/balance-preview/",
+            {
+                "business_unit_id": str(self.bu.id),
+                "lines": [
+                    {"account_code": "MEMO1", "v1_amount": "100.00", "memo_amount": "12.50"},
+                    {"account_code": "2000", "v1_amount": "-100.00", "memo_amount": "-4.25"},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(r_memo_bal.status_code, 200, r_memo_bal.data)
+        self.assertTrue(r_memo_bal.data["balanced"])
+        self.assertEqual(r_memo_bal.data["final_totals"]["memo"], "8.25")
+

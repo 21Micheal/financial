@@ -914,6 +914,9 @@ class BusinessUnitSetupView(APIView):
                 value1_data=data.get("value1"),
                 value2_data=data.get("value2"),
                 value3_data=data.get("value3"),
+                value4_data=data.get("value4"),
+                value5_data=data.get("value5"),
+                memo_data=data.get("memo"),
                 comment=data.get("comment", ""),
                 request=request,
             )
@@ -960,6 +963,9 @@ class BusinessUnitSetupValidateView(APIView):
                 value1_data=serializer.validated_data.get("value1"),
                 value2_data=serializer.validated_data.get("value2"),
                 value3_data=serializer.validated_data.get("value3"),
+                value4_data=serializer.validated_data.get("value4"),
+                value5_data=serializer.validated_data.get("value5"),
+                memo_data=serializer.validated_data.get("memo"),
             )
             cfg.full_clean()
         except ConflictError as exc:
@@ -1224,6 +1230,12 @@ class CurrencyCalculatePreviewView(APIView):
                 v2_amount=request.data.get("v2_amount"),
                 v2_currency_code=request.data.get("v2_currency_code"),
                 v3_amount=request.data.get("v3_amount"),
+                v4_amount=request.data.get("v4_amount"),
+                v4_currency_code=request.data.get("v4_currency_code"),
+                v5_amount=request.data.get("v5_amount"),
+                memo_amount=request.data.get("memo_amount"),
+                account_code=request.data.get("account_code"),
+                debit_credit=request.data.get("debit_credit"),
                 tx_date=tx_date,
                 fiscal_year=request.data.get("fiscal_year"),
                 period_number=request.data.get("period_number"),
@@ -1239,6 +1251,15 @@ class CurrencyCalculatePreviewView(APIView):
                 "v2_amount": str(result["v2_amount"]) if result["v2_amount"] is not None else None,
                 "v3_currency_code": result["v3_currency_code"],
                 "v3_amount": str(result["v3_amount"]) if result["v3_amount"] is not None else None,
+                "v4_currency_code": result["v4_currency_code"],
+                "v4_amount": str(result["v4_amount"]) if result["v4_amount"] is not None else None,
+                "v5_currency_code": result["v5_currency_code"],
+                "v5_reference_rate": (
+                    str(result["v5_reference_rate"]) if result["v5_reference_rate"] is not None else None
+                ),
+                "v5_amount": None,
+                "memo_amount": str(result["memo_amount"]) if result["memo_amount"] is not None else None,
+                "memo_unit_label": result["memo_unit_label"],
             }
         )
 

@@ -7,6 +7,9 @@ import {
   type BUAValue1Config,
   type BUAValue2Config,
   type BUAValue3Config,
+  type BUAValue4Config,
+  type BUAValue5Config,
+  type BUAMemoConfig,
 } from "../../services/api";
 import { extractApiError } from "../../lib/buaValidation";
 import CustomListbox from "../ui/CustomListbox";
@@ -742,6 +745,537 @@ export function Value3Tab({
         businessUnitId={businessUnitId}
         onAccountCreated={onAccountCreated}
       />
+    </div>
+  );
+}
+
+export function validateValues4ToMemoClient(
+  v4: BUAValue4Config,
+  v5: BUAValue5Config,
+  memo: BUAMemoConfig,
+  v2PostRule: string,
+  v3ValueType: string,
+  hasPostedTransactions: boolean,
+  initialV4Enabled: boolean,
+  initialV4Mode: string,
+  initialV4Dp: number,
+  initialV5Enabled: boolean,
+  initialMemoEnabled: boolean,
+  initialMemoDp: number,
+) {
+  const e4: Record<string, string> = {};
+  const e5: Record<string, string> = {};
+  const eMemo: Record<string, string> = {};
+
+  if (v4.v4_enabled) {
+    if (v4.v4_currency_mode === "NOT_DEFINED") {
+      e4.v4_currency_mode = "Select Fixed or Variable currency mode.";
+    }
+    if (v4.v4_post_rule === "UNDEFINED") {
+      e4.v4_post_rule = "Select a valid Value 4 post rule.";
+    }
+    if (v4.v4_currency_mode === "FIXED" && v4.v4_currency_code.trim().length !== 3) {
+      e4.v4_currency_code = "Fixed Value 4 requires a 3-letter ISO currency code.";
+    }
+    if (v4.v4_currency_mode === "VARIABLE") {
+      if (v4.v4_post_rule === "ALWAYS_CALCULATED") {
+        e4.v4_post_rule = "Variable Value 4 cannot use Always Calculated.";
+      }
+      if (v4.v4_balancing_mode === "AUTOMATIC") {
+        e4.v4_balancing_mode = "Variable-set Value 4 balancing only supports None or Manual.";
+      }
+    }
+    if (v4.v4_balancing_mode === "AUTOMATIC" && Number(v4.v4_rounding_threshold) <= 0) {
+      e4.threshold = "Rounding threshold must be greater than 0.";
+    }
+    if (v4.v4_balancing_mode === "MANUAL" || v4.v4_balancing_mode === "AUTOMATIC") {
+      if (!v4.v4_credit_account_code.trim()) e4.credit = "Credit balancing account is required.";
+      if (!v4.v4_debit_account_code.trim()) e4.debit = "Debit/Net balancing account is required.";
+    }
+  }
+  if (hasPostedTransactions) {
+    if (initialV4Enabled && !v4.v4_enabled) {
+      e4.v4_enabled = "Cannot disable Value 4 after transactions have been posted.";
+    }
+    if (initialV4Enabled && v4.v4_currency_mode !== initialV4Mode) {
+      e4.v4_currency_mode = "Cannot change Value 4 currency mode after transactions have been posted.";
+    }
+    if (v4.v4_decimal_places < initialV4Dp) {
+      e4.v4_decimal_places = `Cannot reduce decimal places below ${initialV4Dp} after posted transactions.`;
+    }
+  }
+
+  if (v5.v5_enabled) {
+    if (v5.v5_currency_code.trim().length !== 3) {
+      e5.v5_currency_code = "Value 5 requires a 3-letter ISO currency code.";
+    }
+    if (v5.v5_rate_source_value === 2 && v2PostRule === "UNDEFINED") {
+      e5.v5_rate_source_value = "Cannot reference Value 2 while Value 2 is Undefined.";
+    }
+    if (v5.v5_rate_source_value === 3 && v3ValueType === "NOT_DEFINED") {
+      e5.v5_rate_source_value = "Cannot reference Value 3 while Value 3 is Not Defined.";
+    }
+  }
+  if (hasPostedTransactions && initialV5Enabled && !v5.v5_enabled) {
+    e5.v5_enabled = "Cannot disable Value 5 after transactions have been posted.";
+  }
+
+  if (memo.memo_enabled && memo.memo_post_rule === "UNDEFINED") {
+    eMemo.memo_post_rule = "Select Optional or Required on Memo Accounts when Memo Value is enabled.";
+  }
+  if (hasPostedTransactions) {
+    if (initialMemoEnabled && !memo.memo_enabled) {
+      eMemo.memo_enabled = "Cannot disable Memo Value after transactions have been posted.";
+    }
+    if (memo.memo_decimal_places < initialMemoDp) {
+      eMemo.memo_decimal_places = `Cannot reduce decimal places below ${initialMemoDp} after posted transactions.`;
+    }
+  }
+
+  return { e4, e5, eMemo };
+}
+
+export function Value4Tab({
+  form,
+  currencies,
+  accounts,
+  organizationId,
+  businessUnitId,
+  canAdmin,
+  errors,
+  onChange,
+  onCurrencyCreated,
+  onAccountCreated,
+}: {
+  form: BUAValue4Config;
+  currencies: BUACurrencyCode[];
+  accounts: BUAAccountReference[];
+  organizationId: string;
+  businessUnitId: string;
+  canAdmin: boolean;
+  errors: Record<string, string>;
+  onChange: (patch: Partial<BUAValue4Config>) => void;
+  onCurrencyCreated: (cc: BUACurrencyCode) => void;
+  onAccountCreated: (a: BUAAccountReference) => void;
+}) {
+  const isVariable = form.v4_currency_mode === "VARIABLE";
+
+  return (
+    <div className="space-y-6 p-6">
+      <section className="space-y-4 border border-[#C8CDD2] bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+          <div>
+            <h3 className="text-sm font-bold text-[#182332]">Value 4 — Optional Fourth Currency</h3>
+            <p className="text-xs text-slate-600">
+              Disabled by default. Supports Fixed or Variable currency with variable-set balancing; cannot serve as Pivot Currency.
+            </p>
+          </div>
+          {canAdmin && <CurrencyQuickAdd organizationId={organizationId} onCurrencyCreated={onCurrencyCreated} />}
+        </div>
+
+        <label className="flex items-center gap-2 text-xs font-semibold text-[#182332]">
+          <input
+            type="checkbox"
+            disabled={!canAdmin}
+            checked={form.v4_enabled}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              onChange(
+                checked
+                  ? {
+                      v4_enabled: true,
+                      v4_currency_mode: form.v4_currency_mode === "NOT_DEFINED" ? "FIXED" : form.v4_currency_mode,
+                      v4_post_rule: form.v4_post_rule === "UNDEFINED" ? "ONLY_IF_ENTERED" : form.v4_post_rule,
+                    }
+                  : {
+                      v4_enabled: false,
+                      v4_currency_mode: "NOT_DEFINED",
+                      v4_currency_code: "",
+                      v4_post_rule: "UNDEFINED",
+                      v4_balancing_mode: "NONE",
+                    },
+              );
+            }}
+          />
+          <span>Enable Value 4 Currency on this Business Unit</span>
+        </label>
+        {errors.v4_enabled && <p className="text-xs text-red-600">{errors.v4_enabled}</p>}
+
+        {!form.v4_enabled ? (
+          <p className="text-xs text-slate-500">
+            Value 4 is disabled. Enable the checkbox above to configure Fixed or Variable fourth-currency entries.
+          </p>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="block text-xs">
+              <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Currency Mode *</span>
+              <CustomListbox
+                ariaLabel="Value 4 Currency Mode"
+                disabled={!canAdmin}
+                value={form.v4_currency_mode}
+                onChange={(val) => {
+                  const nextMode = val as BUAValue4Config["v4_currency_mode"];
+                  onChange({
+                    v4_currency_mode: nextMode,
+                    ...(nextMode === "VARIABLE"
+                      ? {
+                          v4_currency_code: "",
+                          ...(form.v4_post_rule === "ALWAYS_CALCULATED"
+                            ? { v4_post_rule: "ONLY_IF_ENTERED" }
+                            : {}),
+                          ...(form.v4_balancing_mode === "AUTOMATIC"
+                            ? { v4_balancing_mode: "MANUAL" }
+                            : {}),
+                        }
+                      : {}),
+                  });
+                }}
+                options={[
+                  { value: "FIXED", label: "Fixed Currency" },
+                  { value: "VARIABLE", label: "Variable Currency (Per Transaction)" },
+                ]}
+              />
+              {errors.v4_currency_mode && <span className="mt-1 block text-xs text-red-600">{errors.v4_currency_mode}</span>}
+            </div>
+
+            <label className="block text-xs">
+              <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Value 4 Currency Name *</span>
+              <input
+                disabled={!canAdmin}
+                value={form.v4_name}
+                onChange={(e) => onChange({ v4_name: e.target.value })}
+                className="w-full border border-[#C8CDD2] px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
+              />
+            </label>
+
+            {!isVariable && (
+              <div className="block text-xs">
+                <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Fixed Currency Code *</span>
+                <CustomListbox
+                  ariaLabel="Value 4 Currency Code"
+                  disabled={!canAdmin}
+                  value={form.v4_currency_code}
+                  onChange={(val) => onChange({ v4_currency_code: val })}
+                  options={[
+                    { value: "", label: "Select fixed Value 4 currency..." },
+                    ...currencies.map((c) => ({
+                      value: c.code,
+                      label: `${c.code} — ${c.name} (${c.decimal_places} dp)`,
+                    })),
+                  ]}
+                />
+                {errors.v4_currency_code && <span className="mt-1 block text-xs text-red-600">{errors.v4_currency_code}</span>}
+              </div>
+            )}
+
+            <div className="block text-xs">
+              <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Value 4 Post Rule *</span>
+              <CustomListbox
+                ariaLabel="Value 4 Post Rule"
+                disabled={!canAdmin}
+                value={form.v4_post_rule}
+                onChange={(val) => onChange({ v4_post_rule: val as BUAValue4Config["v4_post_rule"] })}
+                options={[
+                  { value: "ONLY_IF_ENTERED", label: "Only Present If Entered" },
+                  { value: "CALCULATED_IF_NOT_ENTERED", label: "Calculated If Not Entered" },
+                  {
+                    value: "ALWAYS_CALCULATED",
+                    label: "Always Calculated (Fixed Currency Only)",
+                    disabled: isVariable,
+                  },
+                ]}
+              />
+              {errors.v4_post_rule && <span className="mt-1 block text-xs text-red-600">{errors.v4_post_rule}</span>}
+            </div>
+
+            <div className="block text-xs">
+              <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Decimal Places *</span>
+              <CustomListbox
+                ariaLabel="Value 4 Decimal Places"
+                disabled={!canAdmin}
+                value={String(form.v4_decimal_places)}
+                onChange={(val) => onChange({ v4_decimal_places: Number(val) })}
+                options={[0, 1, 2, 3].map((dp) => ({
+                  value: String(dp),
+                  label: `${dp} decimal places`,
+                }))}
+              />
+              {errors.v4_decimal_places && <span className="mt-1 block text-xs text-red-600">{errors.v4_decimal_places}</span>}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {form.v4_enabled && (
+        <BalancingConfigSection
+          title={
+            isVariable
+              ? "Value 4 — Variable-Set Balancing (Manual / None Only)"
+              : "Value 4 — Fixed Currency Balancing & Rounding"
+          }
+          modeOptions={[
+            { value: "NONE", label: "None" },
+            { value: "MANUAL", label: "Manual (Enforce balanced Value 4 entries)" },
+            {
+              value: "AUTOMATIC",
+              label: "Automatic (Auto-post qualifying rounding for Fixed currency)",
+              disabled: isVariable,
+            },
+          ]}
+          mode={form.v4_balancing_mode}
+          showThreshold={!isVariable && form.v4_balancing_mode === "AUTOMATIC"}
+          requiresAccounts={form.v4_balancing_mode === "MANUAL" || form.v4_balancing_mode === "AUTOMATIC"}
+          threshold={form.v4_rounding_threshold}
+          creditAccount={form.v4_credit_account_code}
+          debitAccount={form.v4_debit_account_code}
+          accounts={accounts}
+          canAdmin={canAdmin}
+          errors={errors}
+          onChangeMode={(v) => onChange({ v4_balancing_mode: v as BUAValue4Config["v4_balancing_mode"] })}
+          onChangeThreshold={(v) => onChange({ v4_rounding_threshold: v })}
+          onChangeCredit={(v) => onChange({ v4_credit_account_code: v })}
+          onChangeDebit={(v) => onChange({ v4_debit_account_code: v })}
+          organizationId={organizationId}
+          businessUnitId={businessUnitId}
+          onAccountCreated={onAccountCreated}
+        />
+      )}
+    </div>
+  );
+}
+
+export function Value5Tab({
+  form,
+  currencies,
+  v2PostRule,
+  v3ValueType,
+  organizationId,
+  canAdmin,
+  errors,
+  onChange,
+  onCurrencyCreated,
+}: {
+  form: BUAValue5Config;
+  currencies: BUACurrencyCode[];
+  v2PostRule: string;
+  v3ValueType: string;
+  organizationId: string;
+  canAdmin: boolean;
+  errors: Record<string, string>;
+  onChange: (patch: Partial<BUAValue5Config>) => void;
+  onCurrencyCreated: (cc: BUACurrencyCode) => void;
+}) {
+  return (
+    <div className="space-y-6 p-6">
+      <section className="space-y-4 border border-[#C8CDD2] bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+          <div>
+            <h3 className="text-sm font-bold text-[#182332]">Value 5 — Optional Rate-Only Reference Currency</h3>
+            <p className="text-xs text-slate-600">
+              Disabled by default. Records an exchange rate reference against the selected source value without storing or balancing a transaction amount.
+            </p>
+          </div>
+          {canAdmin && <CurrencyQuickAdd organizationId={organizationId} onCurrencyCreated={onCurrencyCreated} />}
+        </div>
+
+        <label className="flex items-center gap-2 text-xs font-semibold text-[#182332]">
+          <input
+            type="checkbox"
+            disabled={!canAdmin}
+            checked={form.v5_enabled}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              onChange(
+                checked
+                  ? { v5_enabled: true, v5_post_rule: "RATE_ONLY" }
+                  : { v5_enabled: false, v5_currency_code: "", v5_post_rule: "UNDEFINED" },
+              );
+            }}
+          />
+          <span>Enable Value 5 Rate-Only Reference on this Business Unit</span>
+        </label>
+        {errors.v5_enabled && <p className="text-xs text-red-600">{errors.v5_enabled}</p>}
+
+        {!form.v5_enabled ? (
+          <p className="text-xs text-slate-500">
+            Value 5 is disabled. Enable the checkbox above to track an exchange-rate reference without a transaction amount.
+          </p>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            <label className="block text-xs">
+              <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Value 5 Reference Name *</span>
+              <input
+                disabled={!canAdmin}
+                value={form.v5_name}
+                onChange={(e) => onChange({ v5_name: e.target.value })}
+                className="w-full border border-[#C8CDD2] px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
+              />
+            </label>
+
+            <div className="block text-xs">
+              <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Reference Currency Code *</span>
+              <CustomListbox
+                ariaLabel="Value 5 Currency Code"
+                disabled={!canAdmin}
+                value={form.v5_currency_code}
+                onChange={(val) => onChange({ v5_currency_code: val })}
+                options={[
+                  { value: "", label: "Select reference currency..." },
+                  ...currencies.map((c) => ({
+                    value: c.code,
+                    label: `${c.code} — ${c.name}`,
+                  })),
+                ]}
+              />
+              {errors.v5_currency_code && <span className="mt-1 block text-xs text-red-600">{errors.v5_currency_code}</span>}
+            </div>
+
+            <div className="block text-xs">
+              <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Rate Source Value *</span>
+              <CustomListbox
+                ariaLabel="Value 5 Rate Source Value"
+                disabled={!canAdmin}
+                value={String(form.v5_rate_source_value)}
+                onChange={(val) => onChange({ v5_rate_source_value: Number(val) as 1 | 2 | 3 })}
+                options={[
+                  { value: "1", label: "Value 1 (Base Currency)" },
+                  {
+                    value: "2",
+                    label: "Value 2 (Transaction Currency)",
+                    disabled: v2PostRule === "UNDEFINED",
+                  },
+                  {
+                    value: "3",
+                    label: "Value 3 (Second Base / Reporting)",
+                    disabled: v3ValueType === "NOT_DEFINED",
+                  },
+                ]}
+              />
+              {errors.v5_rate_source_value && (
+                <span className="mt-1 block text-xs text-red-600">{errors.v5_rate_source_value}</span>
+              )}
+            </div>
+
+            <div className="block text-xs">
+              <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Posting Mode</span>
+              <input
+                disabled
+                value="Rate Reference Only (No Transaction Amount)"
+                className="w-full border border-[#C8CDD2] bg-slate-100 px-3 py-2 text-sm text-slate-600"
+              />
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export function MemoTab({
+  form,
+  canAdmin,
+  errors,
+  onChange,
+}: {
+  form: BUAMemoConfig;
+  canAdmin: boolean;
+  errors: Record<string, string>;
+  onChange: (patch: Partial<BUAMemoConfig>) => void;
+}) {
+  return (
+    <div className="space-y-6 p-6">
+      <section className="space-y-4 border border-[#C8CDD2] bg-white p-4">
+        <div className="border-b border-slate-200 pb-2">
+          <h3 className="text-sm font-bold text-[#182332]">Memo Value — Optional Statistical Quantity</h3>
+          <p className="text-xs text-slate-600">
+            Disabled by default. Captures non-monetary statistical figures (units, hours, headcount) with debit/credit sign preserved (+ debit / − credit) and does not undergo currency conversion or balancing.
+          </p>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs font-semibold text-[#182332]">
+          <input
+            type="checkbox"
+            disabled={!canAdmin}
+            checked={form.memo_enabled}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              onChange(
+                checked
+                  ? {
+                      memo_enabled: true,
+                      memo_post_rule: form.memo_post_rule === "UNDEFINED" ? "OPTIONAL" : form.memo_post_rule,
+                    }
+                  : {
+                      memo_enabled: false,
+                      memo_post_rule: "UNDEFINED",
+                    },
+              );
+            }}
+          />
+          <span>Enable Memo Statistical Value on this Business Unit</span>
+        </label>
+        {errors.memo_enabled && <p className="text-xs text-red-600">{errors.memo_enabled}</p>}
+
+        {!form.memo_enabled ? (
+          <p className="text-xs text-slate-500">
+            Memo Value is disabled. Enable the checkbox above to capture non-balancing statistical quantities.
+          </p>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            <label className="block text-xs">
+              <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Memo Value Label *</span>
+              <input
+                disabled={!canAdmin}
+                value={form.memo_name}
+                onChange={(e) => onChange({ memo_name: e.target.value })}
+                className="w-full border border-[#C8CDD2] px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
+              />
+            </label>
+
+            <label className="block text-xs">
+              <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Unit of Measure Label</span>
+              <input
+                disabled={!canAdmin}
+                maxLength={24}
+                placeholder="e.g. Units, Hours, KG"
+                value={form.memo_unit_label}
+                onChange={(e) => onChange({ memo_unit_label: e.target.value })}
+                className="w-full border border-[#C8CDD2] px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
+              />
+            </label>
+
+            <div className="block text-xs">
+              <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Memo Post Rule *</span>
+              <CustomListbox
+                ariaLabel="Memo Post Rule"
+                disabled={!canAdmin}
+                value={form.memo_post_rule}
+                onChange={(val) => onChange({ memo_post_rule: val as BUAMemoConfig["memo_post_rule"] })}
+                options={[
+                  { value: "OPTIONAL", label: "Optional Statistical Entry" },
+                  { value: "REQUIRED_FOR_MEMO_ACCOUNTS", label: "Required on Memo Accounts" },
+                ]}
+              />
+              {errors.memo_post_rule && <span className="mt-1 block text-xs text-red-600">{errors.memo_post_rule}</span>}
+            </div>
+
+            <div className="block text-xs">
+              <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">Decimal Places *</span>
+              <CustomListbox
+                ariaLabel="Memo Decimal Places"
+                disabled={!canAdmin}
+                value={String(form.memo_decimal_places)}
+                onChange={(val) => onChange({ memo_decimal_places: Number(val) })}
+                options={[0, 1, 2, 3].map((dp) => ({
+                  value: String(dp),
+                  label: `${dp} decimal places`,
+                }))}
+              />
+              {errors.memo_decimal_places && <span className="mt-1 block text-xs text-red-600">{errors.memo_decimal_places}</span>}
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
