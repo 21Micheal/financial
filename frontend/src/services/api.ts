@@ -496,6 +496,67 @@ export interface BUAMemoConfig {
   memo_decimal_places: number
 }
 
+export interface BUADataAccessMember {
+  id: string
+  user_id: string
+  email: string
+  full_name: string
+  role: string
+}
+
+export interface BUADataAccessGroup {
+  id: string
+  domain_id: string
+  code: string
+  name: string
+  description: string
+  is_active: boolean
+  business_unit_codes: string[]
+  members: BUADataAccessMember[]
+}
+
+export interface BUADirectUserGrant {
+  id: string
+  user_id: string
+  email: string
+  full_name: string
+  role: string
+  read_only: boolean
+  granted_by_email: string | null
+  created_at: string
+}
+
+export interface BUAOrganizationUserSummary {
+  id: string
+  email: string
+  full_name: string
+  role: string
+}
+
+export interface BUAOperationLock {
+  id: string
+  domain_id: string
+  business_unit_id: string | null
+  business_unit_code: string | null
+  operation_type: string
+  operation_type_display: string
+  locked_by_email: string
+  acquired_at: string
+  expires_at: string
+  released_at: string | null
+  is_active: boolean
+  notes: string
+}
+
+export interface BUADataAccessContext {
+  assigned_data_access_group_id: string | null
+  assigned_data_access_group_code: string | null
+  data_access_groups: BUADataAccessGroup[]
+  direct_user_grants: BUADirectUserGrant[]
+  organization_users: BUAOrganizationUserSummary[]
+  active_locks: BUAOperationLock[]
+}
+
 export interface BUASetupResponse {
   header: BUABusinessUnitDetail
   general_entries: BUAGeneralEntries
@@ -505,6 +566,7 @@ export interface BUASetupResponse {
   value4: BUAValue4Config
   value5: BUAValue5Config
   memo: BUAMemoConfig
+  data_access: BUADataAccessContext
   currency_readiness_issues: string[]
   warnings?: string[]
   reference_options: {
@@ -735,4 +797,68 @@ export const buaAPI = {
     entity_type?: string
     entity_id?: string
   }) => apiClient.get<{ count: number; results: BUAAuditLogEntry[] }>('/bua/audit-logs/', { params }),
+
+  createDataAccessGroup: (payload: {
+    organization_id?: string
+    code: string
+    name: string
+    description?: string
+    is_active?: boolean
+    comment?: string
+  }) => apiClient.post<BUADataAccessGroup>('/bua/data-access-groups/', payload),
+
+  updateDataAccessGroup: (
+    dagId: string,
+    payload: {
+      name?: string
+      description?: string
+      is_active?: boolean
+      comment?: string
+    },
+  ) => apiClient.patch<BUADataAccessGroup>(`/bua/data-access-groups/${dagId}/`, payload),
+
+  addDagMember: (dagId: string, payload: { user_id?: string; email?: string; comment?: string }) =>
+    apiClient.post<BUADataAccessGroup>(`/bua/data-access-groups/${dagId}/members/`, payload),
+
+  removeDagMember: (dagId: string, userId: string) =>
+    apiClient.delete<BUADataAccessGroup>(`/bua/data-access-groups/${dagId}/members/${userId}/`),
+
+  updateBuAccess: (
+    buId: string,
+    payload: {
+      data_access_group_id?: string | null
+      user_id?: string
+      email?: string
+      read_only?: boolean
+      comment?: string
+    },
+  ) => apiClient.post<BUADataAccessContext>(`/bua/business-units/${buId}/access/`, payload),
+
+  revokeBuUserAccess: (buId: string, userId: string) =>
+    apiClient.delete<BUADataAccessContext>(`/bua/business-units/${buId}/access/users/${userId}/`),
+
+  checkModuleAccess: (
+    buId: string,
+    payload: { user_id?: string; write?: boolean; enforce?: boolean; module_name?: string },
+  ) =>
+    apiClient.post<{
+      allowed: boolean
+      read_only?: boolean
+      reasons?: string[]
+      via?: string[]
+      detail?: string
+    }>(`/bua/business-units/${buId}/access/check/`, payload),
+
+  acquireLock: (
+    buId: string,
+    payload: { operation_type: string; ttl_seconds?: number; notes?: string },
+  ) => apiClient.post<BUAOperationLock>(`/bua/business-units/${buId}/locks/`, payload),
+
+  releaseLock: (lockId: string, comment?: string) =>
+    apiClient.post<BUAOperationLock>(`/bua/locks/${lockId}/release/`, { comment }),
+
+  controlSSC: (
+    buId: string,
+    payload: { action: 'configure' | 'check'; ssc_active?: boolean; simulate_reachable?: boolean; comment?: string },
+  ) => apiClient.post<BUABusinessUnitDetail>(`/bua/business-units/${buId}/ssc/`, payload),
 }

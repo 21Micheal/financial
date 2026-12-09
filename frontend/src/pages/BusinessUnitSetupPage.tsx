@@ -20,11 +20,13 @@ import {
   validateValues1To3Client,
   validateValues4ToMemoClient,
 } from "../components/bua/CurrencyValuesTabs";
+import { DataAccessTab } from "../components/bua/DataAccessTab";
 import {
   buaAPI,
   type BUAAccountReference,
   type BUABusinessUnitDetail,
   type BUACurrencyCode,
+  type BUADataAccessContext,
   type BUAFinancialCalendar,
   type BUAGroupNode,
   type BUAMemoConfig,
@@ -48,7 +50,7 @@ const SETUP_TABS = [
   { id: "value4", label: "6. Value 4 Entries", implemented: true },
   { id: "value5", label: "7. Value 5 Entries", implemented: true },
   { id: "memo", label: "8. Memo Value Entries", implemented: true },
-  { id: "data_access", label: "9. Data Access", phase: "Phase 6" },
+  { id: "data_access", label: "9. Data Access", implemented: true },
 ];
 
 function toGeneralFormState(ge: BUASetupResponse["general_entries"]): GeneralEntriesFormState {
@@ -116,6 +118,7 @@ export default function BusinessUnitSetupPage() {
   const [initialV5, setInitialV5] = useState<BUAValue5Config | null>(null);
   const [memoForm, setMemoForm] = useState<BUAMemoConfig | null>(null);
   const [initialMemo, setInitialMemo] = useState<BUAMemoConfig | null>(null);
+  const [dataAccessCtx, setDataAccessCtx] = useState<BUADataAccessContext | null>(null);
 
   const hydrateFromSetup = useCallback((data: BUASetupResponse) => {
     setSetupData(data);
@@ -141,6 +144,7 @@ export default function BusinessUnitSetupPage() {
     setInitialV5(data.value5);
     setMemoForm(data.memo);
     setInitialMemo(data.memo);
+    setDataAccessCtx(data.data_access);
     setWarnings(data.warnings || data.general_entries.payment_drive_warnings || []);
   }, []);
 
@@ -729,16 +733,22 @@ export default function BusinessUnitSetupPage() {
                 />
               )}
 
-              {!["header", "general", "value1", "value2", "value3", "value4", "value5", "memo"].includes(selectedTab) && (
-                <div className="p-8 text-center text-sm text-slate-600">
-                  <p className="font-semibold text-[#182332]">
-                    {SETUP_TABS.find((t) => t.id === selectedTab)?.label}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    This Business Unit Setup section is scheduled for{" "}
-                    <strong>{SETUP_TABS.find((t) => t.id === selectedTab)?.phase}</strong>.
-                  </p>
-                </div>
+              {selectedTab === "data_access" && dataAccessCtx && (
+                <DataAccessTab
+                  bu={bu}
+                  dataAccess={dataAccessCtx}
+                  canAdmin={canAdmin}
+                  onRefreshSetup={loadData}
+                  onUpdateDataAccess={(next) => {
+                    setDataAccessCtx(next);
+                    setGeneralForm((prev) =>
+                      prev
+                        ? { ...prev, data_access_group_id: next.assigned_data_access_group_id || "" }
+                        : prev,
+                    );
+                  }}
+                  onToast={pushToast}
+                />
               )}
 
               {canAdmin && ["header", "general", "value1", "value2", "value3", "value4", "value5", "memo"].includes(selectedTab) && (

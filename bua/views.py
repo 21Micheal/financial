@@ -21,6 +21,7 @@ from .models import (
     BUAAuditLog,
     BusinessUnit,
     BusinessUnitGroup,
+    BusinessUnitOperationLock,
     CurrencyCode,
     CurrencyDailyRate,
     CurrencyPeriodRate,
@@ -34,6 +35,7 @@ from .permissions import (
     CanAdministerBUA,
     CanViewBUAAudit,
     CanViewBUADashboard,
+    is_bua_admin,
     is_platform_admin,
     scope_business_units_for_user,
     scope_domains_for_user,
@@ -53,20 +55,29 @@ from .serializers import (
     BusinessUnitGroupNodeSerializer,
     BusinessUnitNodeSerializer,
     BusinessUnitSetupPayloadSerializer,
+    BUSSCControlSerializer,
+    BusinessUnitAccessGrantInputSerializer,
     CurrencyCodeCreateSerializer,
     CurrencyCodeSerializer,
     CurrencyDailyRateCreateSerializer,
     CurrencyDailyRateSerializer,
     CurrencyPeriodRateCreateSerializer,
     CurrencyPeriodRateSerializer,
+    DataAccessGroupCreateSerializer,
+    DataAccessGroupMemberInputSerializer,
+    DataAccessGroupUpdateSerializer,
     DomainNodeSerializer,
     FinancialCalendarCreateSerializer,
     FinancialCalendarSerializer,
+    OperationLockAcquireSerializer,
     SessionDisconnectSerializer,
     SessionHeartbeatSerializer,
     StatusTransitionSerializer,
+    serialize_bu_data_access_context,
     serialize_currency_values_1_to_3,
+    serialize_data_access_group,
     serialize_general_entries,
+    serialize_operation_lock,
 )
 from .services import (
     ActiveOperatorsBlockingOfflineError,
@@ -93,6 +104,20 @@ from .services_currency import (
     balance_journal_lines,
     calculate_transaction_line_values,
     validate_currency_readiness,
+)
+from .services_access import (
+    acquire_operation_lock,
+    add_dag_member,
+    authorize_operational_module_access,
+    configure_and_verify_ssc,
+    create_data_access_group,
+    evaluate_user_bu_access,
+    grant_bu_user_access,
+    release_operation_lock,
+    remove_dag_member,
+    revoke_bu_user_access,
+    sweep_expired_operation_locks,
+    update_data_access_group,
 )
 
 
@@ -856,6 +881,7 @@ def _setup_response_payload(bu: BusinessUnit, user) -> dict:
         "header": BusinessUnitDetailSerializer(bu, context=ctx).data,
         "general_entries": serialize_general_entries(bu, cfg, user),
         **currency_values,
+        "data_access": serialize_bu_data_access_context(bu),
         "currency_readiness_issues": validate_currency_readiness(bu, cfg),
         "reference_options": {
             "financial_calendars": FinancialCalendarSerializer(calendars, many=True).data,
@@ -1284,3 +1310,345 @@ class JournalBalancePreviewView(APIView):
         except ValidationError as exc:
             return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
         return Response(result)
+
+
+# ── Phase 6 Views: Data Access Groups, User Access, Operation Locks & SSC ────
+
+
+class DataAccessGroupListCreateView(APIView):
+    """List or create Domain-scoped Data Access Groups."""
+
+    def get_permissions(self):
+        return [IsAuthenticated(), CanViewBUADashboard() if self.request.method == "GET" else CanAdministerBUA()]
+
+    def get(self, request):
+        try:
+            domain = _resolve_target_domain(request)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"results": []})
+        dags = DataAccessGroup.objects.filter(domain=domain).prefetch_related("memberships__user", "business_units")
+        return Response({"results": [serialize_data_access_group(d) for d in dags]})
+
+    def post(self, request):
+        serializer = DataAccessGroupCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            domain = _resolve_target_domain(request, explicit_org_id=data.get("organization_id"))
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        if domain is None:
+            return Response({"detail": "Domain not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            dag = create_data_access_group(
+                domain=domain,
+                code=data["code"],
+                name=data["name"],
+                description=data.get("description", ""),
+                is_active=data.get("is_active", True),
+                actor=request.user,
+                comment=data.get("comment", ""),
+                request=request,
+            )
+        except ConflictError as exc:
+            return Response({"detail": exc.message}, status=exc.status_code)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+        return Response(serialize_data_access_group(dag), status=status.HTTP_201_CREATED)
+
+
+class DataAccessGroupDetailView(APIView):
+    """Amend a Domain-scoped Data Access Group."""
+
+    permission_classes = [IsAuthenticated, CanAdministerBUA]
+
+    def patch(self, request, dag_id):
+        dag = DataAccessGroup.objects.select_related("domain", "domain__organization").filter(id=dag_id).first()
+        if dag is None:
+            return Response({"detail": "Data Access Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        serializer = DataAccessGroupUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            updated = update_data_access_group(
+                dag=dag,
+                name=data.get("name"),
+                description=data.get("description"),
+                is_active=data.get("is_active"),
+                actor=request.user,
+                comment=data.get("comment", ""),
+                request=request,
+            )
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+        return Response(serialize_data_access_group(updated))
+
+
+class DataAccessGroupMemberView(APIView):
+    """Add or remove organization users from a Data Access Group."""
+
+    permission_classes = [IsAuthenticated, CanAdministerBUA]
+
+    def post(self, request, dag_id):
+        from django.contrib.auth import get_user_model
+
+        dag = DataAccessGroup.objects.select_related("domain", "domain__organization").filter(id=dag_id).first()
+        if dag is None:
+            return Response({"detail": "Data Access Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        serializer = DataAccessGroupMemberInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        UserModel = get_user_model()
+        target_user = (
+            UserModel.objects.filter(id=data["user_id"]).first()
+            if data.get("user_id")
+            else UserModel.objects.filter(email__iexact=data["email"]).first()
+        )
+        if target_user is None:
+            return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            add_dag_member(
+                dag=dag,
+                user=target_user,
+                granted_by=request.user,
+                comment=data.get("comment", ""),
+                request=request,
+            )
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+        return Response(serialize_data_access_group(dag), status=status.HTTP_201_CREATED)
+
+    def delete(self, request, dag_id, user_id):
+        from django.contrib.auth import get_user_model
+
+        dag = DataAccessGroup.objects.select_related("domain", "domain__organization").filter(id=dag_id).first()
+        if dag is None:
+            return Response({"detail": "Data Access Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        UserModel = get_user_model()
+        target_user = UserModel.objects.filter(id=user_id).first()
+        if target_user is None:
+            return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            remove_dag_member(dag=dag, user=target_user, actor=request.user, request=request)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        return Response(serialize_data_access_group(dag))
+
+
+class BusinessUnitAccessView(APIView):
+    """Manage a Business Unit's assigned Data Access Group and direct user grants."""
+
+    def get_permissions(self):
+        return [IsAuthenticated(), CanViewBUADashboard() if self.request.method == "GET" else CanAdministerBUA()]
+
+    def get(self, request, bu_id):
+        bu = scope_business_units_for_user(request.user).filter(id=bu_id).first()
+        if bu is None:
+            return Response({"detail": "Business unit not found or not authorized."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(serialize_bu_data_access_context(bu))
+
+    def post(self, request, bu_id):
+        from django.contrib.auth import get_user_model
+
+        bu = BusinessUnit.objects.select_related("domain", "domain__organization").filter(id=bu_id).first()
+        if bu is None:
+            return Response({"detail": "Business unit not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        serializer = BusinessUnitAccessGrantInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            if "data_access_group_id" in data:
+                update_business_unit_setup(
+                    bu=bu,
+                    actor=request.user,
+                    general_data={"data_access_group_id": data["data_access_group_id"]},
+                    comment=data.get("comment", "") or "Updated Business Unit Data Access Group",
+                    request=request,
+                )
+                bu.refresh_from_db()
+
+            if data.get("user_id") or data.get("email"):
+                UserModel = get_user_model()
+                target_user = (
+                    UserModel.objects.filter(id=data["user_id"]).first()
+                    if data.get("user_id")
+                    else UserModel.objects.filter(email__iexact=data["email"]).first()
+                )
+                if target_user is None:
+                    return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
+                grant_bu_user_access(
+                    bu=bu,
+                    user=target_user,
+                    read_only=data.get("read_only", False),
+                    granted_by=request.user,
+                    comment=data.get("comment", ""),
+                    request=request,
+                )
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(serialize_bu_data_access_context(bu))
+
+    def delete(self, request, bu_id, user_id):
+        from django.contrib.auth import get_user_model
+
+        bu = BusinessUnit.objects.select_related("domain", "domain__organization").filter(id=bu_id).first()
+        if bu is None:
+            return Response({"detail": "Business unit not found."}, status=status.HTTP_404_NOT_FOUND)
+        UserModel = get_user_model()
+        target_user = UserModel.objects.filter(id=user_id).first()
+        if target_user is None:
+            return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            revoke_bu_user_access(bu=bu, user=target_user, actor=request.user, request=request)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        return Response(serialize_bu_data_access_context(bu))
+
+
+class BusinessUnitModuleAccessCheckView(APIView):
+    """
+    Runtime ERP module authorization check endpoint for GL / AP / AR / Reporting.
+    Evaluates tenant, Store isolation, connection status, setup readiness, operation locks,
+    Data Access Group membership, and read-only enforcement.
+    """
+
+    permission_classes = [IsAuthenticated, CanViewBUADashboard]
+
+    def post(self, request, bu_id):
+        bu = BusinessUnit.objects.select_related("domain", "domain__organization", "group", "data_access_group").filter(id=bu_id).first()
+        if bu is None:
+            return Response({"detail": "Business unit not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        target_user = request.user
+        target_user_id = request.data.get("user_id")
+        if target_user_id and str(target_user_id) != str(request.user.id):
+            if not is_bua_admin(request.user):
+                return Response({"detail": "Only BUA administrators can check access for another user."}, status=status.HTTP_403_FORBIDDEN)
+            from django.contrib.auth import get_user_model
+            UserModel = get_user_model()
+            target_user = UserModel.objects.filter(id=target_user_id).first()
+            if target_user is None:
+                return Response({"detail": "Target user not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        write_req = bool(request.data.get("write", False))
+        enforce = bool(request.data.get("enforce", False))
+        module_name = str(request.data.get("module_name") or "ERP")[:40]
+
+        if enforce:
+            try:
+                decision = authorize_operational_module_access(
+                    target_user, bu, write=write_req, module_name=module_name, request=request
+                )
+            except ConflictError as exc:
+                return Response({"allowed": False, "detail": exc.message}, status=exc.status_code)
+            except PermissionDenied as exc:
+                return Response({"allowed": False, "detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+            return Response(decision)
+
+        return Response(evaluate_user_bu_access(target_user, bu, write=write_req))
+
+
+class BusinessUnitLockListAcquireView(APIView):
+    """List or acquire an exclusive administrative operation lock on a Business Unit."""
+
+    def get_permissions(self):
+        return [IsAuthenticated(), CanViewBUADashboard() if self.request.method == "GET" else CanAdministerBUA()]
+
+    def get(self, request, bu_id):
+        bu = scope_business_units_for_user(request.user).filter(id=bu_id).first()
+        if bu is None:
+            return Response({"detail": "Business unit not found or not authorized."}, status=status.HTTP_404_NOT_FOUND)
+        sweep_expired_operation_locks(domain=bu.domain)
+        locks = BusinessUnitOperationLock.objects.filter(business_unit=bu, is_active=True).select_related("locked_by")
+        return Response({"results": [serialize_operation_lock(lk) for lk in locks]})
+
+    def post(self, request, bu_id):
+        bu = scope_business_units_for_user(request.user).filter(id=bu_id).first()
+        if bu is None:
+            return Response({"detail": "Business unit not found or not authorized."}, status=status.HTTP_404_NOT_FOUND)
+        serializer = OperationLockAcquireSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            lock = acquire_operation_lock(
+                bu=bu,
+                operation_type=data["operation_type"],
+                actor=request.user,
+                ttl_seconds=data["ttl_seconds"],
+                session_key=data.get("session_key", ""),
+                notes=data.get("notes", ""),
+                request=request,
+            )
+        except ConflictError as exc:
+            return Response({"detail": exc.message}, status=exc.status_code)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        return Response(serialize_operation_lock(lock), status=status.HTTP_201_CREATED)
+
+
+class OperationLockReleaseView(APIView):
+    """Release an active exclusive administrative lock."""
+
+    permission_classes = [IsAuthenticated, CanAdministerBUA]
+
+    def post(self, request, lock_id):
+        lock = (
+            BusinessUnitOperationLock.objects.select_related("domain", "domain__organization", "business_unit", "locked_by")
+            .filter(id=lock_id)
+            .first()
+        )
+        if lock is None:
+            return Response({"detail": "Operation lock not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            released = release_operation_lock(
+                lock=lock,
+                actor=request.user,
+                comment=str(request.data.get("comment") or ""),
+                request=request,
+            )
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        return Response(serialize_operation_lock(released))
+
+
+class BusinessUnitSSCControlView(APIView):
+    """Configure SSC flag or verify runtime SSC connectivity separately."""
+
+    permission_classes = [IsAuthenticated, CanAdministerBUA]
+
+    def post(self, request, bu_id):
+        bu = scope_business_units_for_user(request.user).filter(id=bu_id).first()
+        if bu is None:
+            return Response({"detail": "Business unit not found or not authorized."}, status=status.HTTP_404_NOT_FOUND)
+        serializer = BUSSCControlSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            updated = configure_and_verify_ssc(
+                bu=bu,
+                action=data["action"],
+                ssc_active=data.get("ssc_active"),
+                simulate_reachable=data.get("simulate_reachable", True),
+                actor=request.user,
+                comment=data.get("comment", ""),
+                request=request,
+            )
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+        ctx = {"capabilities": user_capability_map(request.user)}
+        return Response(BusinessUnitDetailSerializer(updated, context=ctx).data)

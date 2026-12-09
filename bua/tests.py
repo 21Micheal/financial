@@ -22,6 +22,7 @@ from bua.models import (
     GroupType,
     MAX_BUSINESS_UNITS_PER_GROUP,
     OperatorSession,
+    SetupStatus,
 )
 from bua.services import get_or_create_domain_for_organization
 from licensing.models import ClientOrganization
@@ -1790,4 +1791,330 @@ class BUAPhase5Tests(TestCase):
         self.assertEqual(r_memo_bal.status_code, 200, r_memo_bal.data)
         self.assertTrue(r_memo_bal.data["balanced"])
         self.assertEqual(r_memo_bal.data["final_totals"]["memo"], "8.25")
+
+
+class BUAPhase6Tests(TestCase):
+    """Tests for Phase 6: Tab 9 Data Access Groups, Direct Grants, Locks, SSC, and Module Guard."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.org_a = ClientOrganization.objects.create(
+            name="Acme Corp", code="acme", contact_email="ops@acme.test"
+        )
+        self.org_b = ClientOrganization.objects.create(
+            name="Beta Ltd", code="beta", contact_email="ops@beta.test"
+        )
+        self.domain_a = get_or_create_domain_for_organization(self.org_a)
+        self.domain_b = get_or_create_domain_for_organization(self.org_b)
+
+        self.platform_admin = User.objects.create_user(
+            email="platform6@flaxem.test",
+            password="secret-pass-123",
+            first_name="Plat",
+            last_name="Admin",
+            role=Role.PLATFORM_ADMIN,
+        )
+        self.admin_a = User.objects.create_user(
+            email="admin6@acme.test",
+            password="secret-pass-123",
+            first_name="Ada",
+            last_name="Admin",
+            role=Role.ADMIN,
+            organization=self.org_a,
+        )
+        self.finance_a = User.objects.create_user(
+            email="fin6@acme.test",
+            password="secret-pass-123",
+            first_name="Fin",
+            last_name="User",
+            role=Role.FINANCIAL_USER,
+            organization=self.org_a,
+        )
+        self.auditor_a = User.objects.create_user(
+            email="aud6@acme.test",
+            password="secret-pass-123",
+            first_name="Aud",
+            last_name="Itor",
+            role=Role.AUDITOR,
+            organization=self.org_a,
+        )
+        self.finance_b = User.objects.create_user(
+            email="fin6@beta.test",
+            password="secret-pass-123",
+            first_name="Beta",
+            last_name="User",
+            role=Role.FINANCIAL_USER,
+            organization=self.org_b,
+        )
+
+        self.live_grp = BusinessUnitGroup.objects.create(
+            domain=self.domain_a,
+            code="LIVE-1",
+            name="Live Group",
+            group_type=GroupType.LIVE,
+            connection_status=ConnectionStatus.ONLINE,
+        )
+        self.store_grp = BusinessUnitGroup.objects.create(
+            domain=self.domain_a,
+            code="STORE-1",
+            name="Store Group",
+            group_type=GroupType.STORE,
+            connection_status=ConnectionStatus.OFFLINE,
+        )
+        self.bu_live = BusinessUnit.objects.create(
+            domain=self.domain_a,
+            group=self.live_grp,
+            code="FIN",
+            name="Finance Live",
+            connection_status=ConnectionStatus.ONLINE,
+            setup_status=SetupStatus.READY,
+        )
+        self.bu_draft = BusinessUnit.objects.create(
+            domain=self.domain_a,
+            group=self.live_grp,
+            code="DRF",
+            name="Draft Live",
+            connection_status=ConnectionStatus.ONLINE,
+            setup_status=SetupStatus.DRAFT,
+        )
+        self.bu_offline = BusinessUnit.objects.create(
+            domain=self.domain_a,
+            group=self.live_grp,
+            code="OFF",
+            name="Offline Live",
+            connection_status=ConnectionStatus.OFFLINE,
+            setup_status=SetupStatus.READY,
+        )
+        self.bu_store = BusinessUnit.objects.create(
+            domain=self.domain_a,
+            group=self.store_grp,
+            code="FIN",
+            name="Finance Store",
+            connection_status=ConnectionStatus.OFFLINE,
+            setup_status=SetupStatus.READY,
+        )
+
+    def test_data_access_group_membership_tenant_isolation_and_direct_grants(self):
+        # Non-admin cannot create DAG
+        self.client.force_authenticate(user=self.finance_a)
+        r_forb = self.client.post(
+            "/api/v1/bua/data-access-groups/",
+            {"code": "DAG-NO", "name": "Forbidden"},
+            format="json",
+        )
+        self.assertEqual(r_forb.status_code, 403)
+
+        # Admin creates DAG, assigns to bu_live, adds finance_a
+        self.client.force_authenticate(user=self.admin_a)
+        r_dag = self.client.post(
+            "/api/v1/bua/data-access-groups/",
+            {"code": "DAG-FIN", "name": "Finance Operators", "description": "Core finance team"},
+            format="json",
+        )
+        self.assertEqual(r_dag.status_code, 201, r_dag.data)
+        dag_id = r_dag.data["id"]
+
+        r_assign = self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/access/",
+            {"data_access_group_id": dag_id},
+            format="json",
+        )
+        self.assertEqual(r_assign.status_code, 200, r_assign.data)
+        self.assertEqual(r_assign.data["assigned_data_access_group_code"], "DAG-FIN")
+
+        # Cross-organization user rejected from DAG membership & direct BU grant
+        r_cross_dag = self.client.post(
+            f"/api/v1/bua/data-access-groups/{dag_id}/members/",
+            {"user_id": str(self.finance_b.id)},
+            format="json",
+        )
+        self.assertEqual(r_cross_dag.status_code, 400)
+
+        r_cross_bu = self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/access/",
+            {"user_id": str(self.finance_b.id)},
+            format="json",
+        )
+        self.assertEqual(r_cross_bu.status_code, 400)
+
+        # Add finance_a to DAG and verify setup payload includes data_access context
+        r_mem = self.client.post(
+            f"/api/v1/bua/data-access-groups/{dag_id}/members/",
+            {"user_id": str(self.finance_a.id)},
+            format="json",
+        )
+        self.assertEqual(r_mem.status_code, 201, r_mem.data)
+        self.assertEqual(len(r_mem.data["members"]), 1)
+
+        # Direct grant for auditor forces read_only=True even if read_only=False requested
+        r_aud = self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/access/",
+            {"user_id": str(self.auditor_a.id), "read_only": False},
+            format="json",
+        )
+        self.assertEqual(r_aud.status_code, 200, r_aud.data)
+        aud_grant = next(g for g in r_aud.data["direct_user_grants"] if g["user_id"] == str(self.auditor_a.id))
+        self.assertTrue(aud_grant["read_only"])
+
+        r_setup = self.client.get(f"/api/v1/bua/business-units/{self.bu_live.id}/setup/")
+        self.assertEqual(r_setup.status_code, 200)
+        self.assertEqual(r_setup.data["data_access"]["assigned_data_access_group_code"], "DAG-FIN")
+
+        # Revoke membership & direct grant
+        self.assertEqual(
+            self.client.delete(f"/api/v1/bua/data-access-groups/{dag_id}/members/{self.finance_a.id}/").status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.delete(f"/api/v1/bua/business-units/{self.bu_live.id}/access/users/{self.auditor_a.id}/").status_code,
+            200,
+        )
+        for code in ("CREATE_DAG", "GRANT_DAG_MEMBER", "GRANT_BU_ACCESS", "REVOKE_DAG_MEMBER", "REVOKE_BU_ACCESS"):
+            self.assertTrue(BUAAuditLog.objects.filter(domain=self.domain_a, action_code=code).exists())
+
+    def test_operational_module_guard_live_online_ready_store_and_locks(self):
+        dag = DataAccessGroup.objects.create(domain=self.domain_a, code="DAG-OPS", name="Ops Access")
+        self.bu_live.data_access_group = dag
+        self.bu_live.save()
+
+        # Unassigned finance_a is blocked from bu_live
+        self.client.force_authenticate(user=self.finance_a)
+        r_denied = self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/access/check/",
+            {"write": True, "enforce": True, "module_name": "GL"},
+            format="json",
+        )
+        self.assertEqual(r_denied.status_code, 403)
+
+        # Grant DAG membership -> finance_a gets GL write access on LIVE+ONLINE+READY bu_live
+        DataAccessGroupMember.objects.create(data_access_group=dag, user=self.finance_a)
+        r_ok = self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/access/check/",
+            {"write": True, "enforce": True, "module_name": "GL"},
+            format="json",
+        )
+        self.assertEqual(r_ok.status_code, 200, r_ok.data)
+        self.assertTrue(r_ok.data["allowed"])
+
+        # Auditor with direct grant gets read=True, write=False (403 on enforce write)
+        BusinessUnitUserAccess.objects.create(business_unit=self.bu_live, user=self.auditor_a, read_only=True)
+        self.client.force_authenticate(user=self.auditor_a)
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/bua/business-units/{self.bu_live.id}/access/check/",
+                {"write": False, "enforce": True},
+                format="json",
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/bua/business-units/{self.bu_live.id}/access/check/",
+                {"write": True, "enforce": True},
+                format="json",
+            ).status_code,
+            403,
+        )
+
+        # Store, Draft, and Offline BUs are strictly blocked from operational ERP modules even for DAG/direct grants
+        self.client.force_authenticate(user=self.finance_a)
+        for blocked_bu in (self.bu_store, self.bu_draft, self.bu_offline):
+            BusinessUnitUserAccess.objects.create(business_unit=blocked_bu, user=self.finance_a, read_only=False)
+            r_blk = self.client.post(
+                f"/api/v1/bua/business-units/{blocked_bu.id}/access/check/",
+                {"write": True, "enforce": True},
+                format="json",
+            )
+            self.assertEqual(r_blk.status_code, 403, f"Expected 403 for {blocked_bu.code}, got {r_blk.data}")
+
+        # Admin acquires exclusive BACKUP lock -> concurrent ARCHIVE lock & GL module entry return 409 Conflict
+        self.client.force_authenticate(user=self.admin_a)
+        r_lock = self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/locks/",
+            {"operation_type": "BACKUP", "notes": "Nightly backup"},
+            format="json",
+        )
+        self.assertEqual(r_lock.status_code, 201, r_lock.data)
+        lock_id = r_lock.data["id"]
+
+        r_lock_dup = self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/locks/",
+            {"operation_type": "ARCHIVE"},
+            format="json",
+        )
+        self.assertEqual(r_lock_dup.status_code, 409)
+
+        self.client.force_authenticate(user=self.finance_a)
+        r_locked_mod = self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/access/check/",
+            {"write": True, "enforce": True},
+            format="json",
+        )
+        self.assertEqual(r_locked_mod.status_code, 409)
+
+        # Release lock -> operational access resumes
+        self.client.force_authenticate(user=self.admin_a)
+        r_rel = self.client.post(f"/api/v1/bua/locks/{lock_id}/release/", {}, format="json")
+        self.assertEqual(r_rel.status_code, 200)
+
+        self.client.force_authenticate(user=self.finance_a)
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/bua/business-units/{self.bu_live.id}/access/check/",
+                {"write": True, "enforce": True},
+                format="json",
+            ).status_code,
+            200,
+        )
+
+    def test_ssc_configuration_connectivity_separation_and_cross_org_module_audit(self):
+        # Enabling SSC configuration leaves runtime connectivity as CONFIGURED_DISCONNECTED
+        self.client.force_authenticate(user=self.admin_a)
+        r_cfg = self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/ssc/",
+            {"action": "configure", "ssc_active": True},
+            format="json",
+        )
+        self.assertEqual(r_cfg.status_code, 200, r_cfg.data)
+        self.assertTrue(r_cfg.data["ssc_active"])
+        self.assertEqual(r_cfg.data["ssc_connectivity_status"], "CONFIGURED_DISCONNECTED")
+
+        # Connectivity check on ONLINE BU verifies CONNECTED; on OFFLINE BU reports ERROR
+        r_chk_ok = self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/ssc/",
+            {"action": "check"},
+            format="json",
+        )
+        self.assertEqual(r_chk_ok.status_code, 200)
+        self.assertEqual(r_chk_ok.data["ssc_connectivity_status"], "CONNECTED")
+
+        self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_offline.id}/ssc/",
+            {"action": "configure", "ssc_active": True},
+            format="json",
+        )
+        r_chk_err = self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_offline.id}/ssc/",
+            {"action": "check"},
+            format="json",
+        )
+        self.assertEqual(r_chk_err.status_code, 200)
+        self.assertEqual(r_chk_err.data["ssc_connectivity_status"], "ERROR")
+
+        # Platform admin cross-org module check is audited
+        self.client.force_authenticate(user=self.platform_admin)
+        r_plat = self.client.post(
+            f"/api/v1/bua/business-units/{self.bu_live.id}/access/check/",
+            {"write": True, "enforce": True, "module_name": "AP"},
+            format="json",
+        )
+        self.assertEqual(r_plat.status_code, 200)
+        self.assertTrue(
+            BUAAuditLog.objects.filter(
+                domain=self.domain_a,
+                action_code="CROSS_ORG_MODULE_ACCESS",
+                is_cross_organization=True,
+            ).exists()
+        )
+
 

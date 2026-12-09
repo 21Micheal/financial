@@ -12,10 +12,14 @@ from .models import (
     BusinessUnit,
     BusinessUnitConfig,
     BusinessUnitGroup,
+    BusinessUnitOperationLock,
+    BusinessUnitUserAccess,
     ConnectionStatus,
     CurrencyCode,
     CurrencyDailyRate,
     CurrencyPeriodRate,
+    DataAccessGroup,
+    DataAccessGroupMember,
     DateFormatChoice,
     Domain,
     FinancialCalendar,
@@ -23,6 +27,7 @@ from .models import (
     MAX_BUSINESS_UNITS_PER_GROUP,
     MemoPostRule,
     MonthFormatChoice,
+    OperationLockType,
     SetupStatus,
     V1BalancingMode,
     V1PostRule,
@@ -779,4 +784,137 @@ def serialize_general_entries(bu: BusinessUnit, cfg: BusinessUnitConfig, user) -
             "sample_number": format_bu_number("1234567.89123", cfg),
             "sample_date": format_bu_date(date(2026, 3, 5), cfg),
         },
+    }
+
+
+class DataAccessGroupCreateSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField(required=False, allow_null=True)
+    code = serializers.CharField(max_length=32)
+    name = serializers.CharField(max_length=150)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    is_active = serializers.BooleanField(default=True)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class DataAccessGroupUpdateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=150, required=False)
+    description = serializers.CharField(required=False, allow_blank=True)
+    is_active = serializers.BooleanField(required=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class DataAccessGroupMemberInputSerializer(serializers.Serializer):
+    user_id = serializers.UUIDField(required=False)
+    email = serializers.EmailField(required=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+    def validate(self, attrs):
+        if not attrs.get("user_id") and not attrs.get("email"):
+            raise serializers.ValidationError("Provide either 'user_id' or 'email'.")
+        return attrs
+
+
+class BusinessUnitAccessGrantInputSerializer(serializers.Serializer):
+    data_access_group_id = serializers.UUIDField(required=False, allow_null=True)
+    user_id = serializers.UUIDField(required=False)
+    email = serializers.EmailField(required=False)
+    read_only = serializers.BooleanField(default=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class OperationLockAcquireSerializer(serializers.Serializer):
+    operation_type = serializers.ChoiceField(choices=OperationLockType.choices)
+    ttl_seconds = serializers.IntegerField(min_value=30, max_value=86400, default=900)
+    session_key = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    notes = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class BUSSCControlSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["configure", "check"])
+    ssc_active = serializers.BooleanField(required=False)
+    simulate_reachable = serializers.BooleanField(default=True)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+def serialize_data_access_group(dag: DataAccessGroup) -> dict:
+    memberships = dag.memberships.select_related("user").order_by("user__email")
+    return {
+        "id": str(dag.id),
+        "domain_id": str(dag.domain_id),
+        "code": dag.code,
+        "name": dag.name,
+        "description": dag.description,
+        "is_active": dag.is_active,
+        "business_unit_codes": list(dag.business_units.order_by("code").values_list("code", flat=True)),
+        "members": [
+            {
+                "id": str(m.id),
+                "user_id": str(m.user_id),
+                "email": m.user.email,
+                "full_name": m.user.full_name,
+                "role": m.user.role,
+            }
+            for m in memberships
+        ],
+    }
+
+
+def serialize_operation_lock(lock: BusinessUnitOperationLock) -> dict:
+    return {
+        "id": str(lock.id),
+        "domain_id": str(lock.domain_id),
+        "business_unit_id": str(lock.business_unit_id) if lock.business_unit_id else None,
+        "business_unit_code": lock.business_unit.code if lock.business_unit_id else None,
+        "operation_type": lock.operation_type,
+        "operation_type_display": lock.get_operation_type_display(),
+        "locked_by_email": lock.locked_by.email if lock.locked_by_id else "system",
+        "acquired_at": lock.acquired_at.isoformat(),
+        "expires_at": lock.expires_at.isoformat(),
+        "released_at": lock.released_at.isoformat() if lock.released_at else None,
+        "is_active": lock.is_active,
+        "notes": lock.notes,
+    }
+
+
+def serialize_bu_data_access_context(bu: BusinessUnit) -> dict:
+    from django.contrib.auth import get_user_model
+    from .services_access import sweep_expired_operation_locks
+
+    sweep_expired_operation_locks(domain=bu.domain)
+    UserModel = get_user_model()
+    dags = DataAccessGroup.objects.filter(domain=bu.domain).prefetch_related("memberships__user", "business_units")
+    grants = bu.user_access_grants.select_related("user", "granted_by").order_by("user__email")
+    org_users = (
+        UserModel.objects.filter(organization_id=bu.domain.organization_id, is_active=True)
+        .order_by("email")
+    )
+    active_locks = BusinessUnitOperationLock.objects.filter(business_unit=bu, is_active=True).select_related("locked_by")
+
+    return {
+        "assigned_data_access_group_id": str(bu.data_access_group_id) if bu.data_access_group_id else None,
+        "assigned_data_access_group_code": bu.data_access_group.code if bu.data_access_group_id else None,
+        "data_access_groups": [serialize_data_access_group(d) for d in dags],
+        "direct_user_grants": [
+            {
+                "id": str(g.id),
+                "user_id": str(g.user_id),
+                "email": g.user.email,
+                "full_name": g.user.full_name,
+                "role": g.user.role,
+                "read_only": g.read_only,
+                "granted_by_email": g.granted_by.email if g.granted_by_id else None,
+                "created_at": g.created_at.isoformat(),
+            }
+            for g in grants
+        ],
+        "organization_users": [
+            {
+                "id": str(u.id),
+                "email": u.email,
+                "full_name": u.full_name,
+                "role": u.role,
+            }
+            for u in org_users
+        ],
+        "active_locks": [serialize_operation_lock(lk) for lk in active_locks],
     }

@@ -83,6 +83,19 @@ class AuditEntityType(models.TextChoices):
     BUSINESS_UNIT = "BUSINESS_UNIT", "Business Unit"
     DATA_ACCESS = "DATA_ACCESS", "Data Access"
     SESSION = "SESSION", "Operator Session"
+    OPERATION_LOCK = "OPERATION_LOCK", "Operation Lock"
+    SSC = "SSC", "SSC Control"
+
+
+class OperationLockType(models.TextChoices):
+    BACKUP = "BACKUP", "Backup"
+    RESTORE = "RESTORE", "Restore"
+    ARCHIVE = "ARCHIVE", "Archive"
+    COPY = "COPY", "Copy"
+    PACK = "PACK", "Pack"
+    SYNCHRONIZE = "SYNCHRONIZE", "Synchronize"
+    SETUP_MIGRATION = "SETUP_MIGRATION", "Setup Migration"
+    STATUS_DRAIN = "STATUS_DRAIN", "Status Drain"
 
 
 class AuditResult(models.TextChoices):
@@ -299,6 +312,10 @@ class DataAccessGroup(models.Model):
     def clean(self):
         self.code = (self.code or "").strip().upper()
         self.name = (self.name or "").strip()
+        if not self.code:
+            raise ValidationError({"code": "Data Access Group code is required."})
+        if not self.name:
+            raise ValidationError({"name": "Data Access Group name is required."})
 
     def save(self, *args, **kwargs):
         self.clean()
@@ -633,6 +650,59 @@ class OperatorSession(models.Model):
     def save(self, *args, **kwargs):
         self.clean()
         super().save(*args, **kwargs)
+
+
+class BusinessUnitOperationLock(models.Model):
+    """Exclusive administrative operation lock preventing concurrent conflicting jobs."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.CASCADE,
+        related_name="operation_locks",
+    )
+    business_unit = models.ForeignKey(
+        BusinessUnit,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="operation_locks",
+    )
+    operation_type = models.CharField(
+        max_length=32,
+        choices=OperationLockType.choices,
+    )
+    locked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="bua_operation_locks",
+    )
+    session_key = models.CharField(max_length=64, blank=True, default="")
+    acquired_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    notes = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        ordering = ["-acquired_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["business_unit"],
+                condition=Q(is_active=True, business_unit__isnull=False),
+                name="uq_bua_active_lock_per_bu",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["domain", "is_active", "expires_at"]),
+            models.Index(fields=["business_unit", "is_active", "expires_at"]),
+        ]
+
+    def __str__(self):
+        target = self.business_unit.code if self.business_unit_id else self.domain.code
+        return f"{self.operation_type} lock on {target} ({'active' if self.is_active else 'released'})"
 
 
 class BUAAuditLog(models.Model):
