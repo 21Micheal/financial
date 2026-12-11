@@ -30,4 +30,5 @@ npm-debug.log*
 
 # Sensitive docs
 BREAK_GLASS_README.md
-Documentation.md
+docs/
+db_tutorial.py
