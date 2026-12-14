@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, Building2, Lock, Save } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, Building2, Save } from "lucide-react";
 import { clsx } from "../components/ui/clsx";
-import CustomListbox from "../components/ui/CustomListbox";
 import { ToastContainer, useToast } from "../components/ui/Toast";
 import { BUALayout } from "../components/bua/BUALayout";
 import {
@@ -21,7 +20,7 @@ import {
   validateValues4ToMemoClient,
 } from "../components/bua/CurrencyValuesTabs";
 import { DataAccessTab } from "../components/bua/DataAccessTab";
-import { BusinessUnitIdentitySection } from "../components/bua/BusinessUnitIdentitySection";
+import { HeaderAndIdentityTab } from "../components/bua/HeaderAndIdentityTab";
 import {
   buaAPI,
   type BUAAccountReference,
@@ -32,7 +31,6 @@ import {
   type BUAGroupNode,
   type BUAMemoConfig,
   type BUASetupResponse,
-  type BUASetupStatus,
   type BUAValue1Config,
   type BUAValue2Config,
   type BUAValue3Config,
@@ -44,7 +42,6 @@ import { useAuthStore } from "../store/authStore";
 
 const SETUP_TABS = [
   { id: "header", label: "1. Header Information", implemented: true },
-  { id: "identity", label: "BUN & Addresses", implemented: true },
   { id: "general", label: "2. General Entries", implemented: true },
   { id: "value1", label: "3. Value 1 Entries", implemented: true },
   { id: "value2", label: "4. Value 2 Entries", implemented: true },
@@ -81,30 +78,19 @@ function toGeneralFormState(ge: BUASetupResponse["general_entries"]): GeneralEnt
 
 export default function BusinessUnitSetupPage() {
   const { buId } = useParams<{ buId: string }>();
-  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const canAdmin = user?.role === "platform_admin" || user?.role === "admin";
 
-  const initialTabParam = searchParams.get("tab") || "header";
   const [setupData, setSetupData] = useState<BUASetupResponse | null>(null);
   const [groups, setGroups] = useState<BUAGroupNode[]>([]);
-  const [selectedTab, setSelectedTab] = useState(
-    SETUP_TABS.some((t) => t.id === initialTabParam) ? initialTabParam : "header",
-  );
+  const [selectedTab, setSelectedTab] = useState("header");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [warnings, setWarnings] = useState<string[]>([]);
   const { toasts, push: pushToast, dismiss: dismissToast } = useToast();
 
-  // Tab 1: Header state
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [groupId, setGroupId] = useState("");
-  const [languageDesc, setLanguageDesc] = useState("English");
-  const [sscActive, setSscActive] = useState(false);
-  const [setupStatus, setSetupStatus] = useState<BUASetupStatus>("DRAFT");
   const [comment, setComment] = useState("");
 
   // Tab 2: General Entries state
@@ -128,13 +114,6 @@ export default function BusinessUnitSetupPage() {
 
   const hydrateFromSetup = useCallback((data: BUASetupResponse) => {
     setSetupData(data);
-    const bu = data.header;
-    setName(bu.name);
-    setDescription(bu.description || "");
-    setGroupId(bu.group_id);
-    setLanguageDesc(bu.language_description || "English");
-    setSscActive(bu.ssc_active);
-    setSetupStatus(bu.setup_status);
     const gf = toGeneralFormState(data.general_entries);
     setGeneralForm(gf);
     setInitialGeneralForm(gf);
@@ -181,12 +160,6 @@ export default function BusinessUnitSetupPage() {
 
   const bu: BUABusinessUnitDetail | null = setupData?.header || null;
 
-  const headerErrors = useMemo(() => {
-    const errs: Record<string, string> = {};
-    if (bu && !name.trim()) errs.name = "Business unit name is required.";
-    return errs;
-  }, [bu, name]);
-
   const generalErrors = useMemo(() => {
     if (!bu || !generalForm || !setupData) return {};
     return validateGeneralEntriesClient(generalForm, {
@@ -232,15 +205,6 @@ export default function BusinessUnitSetupPage() {
     );
   }, [bu, v4Form, v5Form, memoForm, v2Form, v3Form, setupData]);
 
-  const isHeaderDirty =
-    bu != null &&
-    (name !== bu.name ||
-      description !== (bu.description || "") ||
-      groupId !== bu.group_id ||
-      languageDesc !== (bu.language_description || "English") ||
-      sscActive !== bu.ssc_active ||
-      setupStatus !== bu.setup_status);
-
   const isGeneralDirty =
     generalForm != null &&
     initialGeneralForm != null &&
@@ -254,9 +218,8 @@ export default function BusinessUnitSetupPage() {
   const isMemoDirty = memoForm != null && initialMemo != null && JSON.stringify(memoForm) !== JSON.stringify(initialMemo);
 
   const isDirty =
-    isHeaderDirty || isGeneralDirty || isV1Dirty || isV2Dirty || isV3Dirty || isV4Dirty || isV5Dirty || isMemoDirty;
+    isGeneralDirty || isV1Dirty || isV2Dirty || isV3Dirty || isV4Dirty || isV5Dirty || isMemoDirty;
   const totalErrors =
-    Object.keys(headerErrors).length +
     Object.keys(generalErrors).length +
     Object.keys(currencyErrors.e1).length +
     Object.keys(currencyErrors.e2).length +
@@ -268,14 +231,6 @@ export default function BusinessUnitSetupPage() {
   const buildPayload = () => {
     if (!bu || !generalForm || !v1Form || !v2Form || !v3Form || !v4Form || !v5Form || !memoForm) return {};
     return {
-      header: {
-        name: name.trim(),
-        description: description.trim(),
-        group_id: groupId,
-        language_description: languageDesc.trim() || "English",
-        ssc_active: sscActive,
-        setup_status: bu.setup_status === "READY" ? undefined : setupStatus,
-      },
       general_entries: {
         pivot_currency: generalForm.pivot_currency,
         data_access_group_id: generalForm.data_access_group_id || null,
@@ -327,8 +282,7 @@ export default function BusinessUnitSetupPage() {
     }
   };
 
-  const handleSaveAll = async (e?: FormEvent) => {
-    e?.preventDefault();
+  const handleSaveAll = async () => {
     if (!bu) return;
     if (totalErrors > 0) {
       pushToast("Resolve all tab validation errors before saving.", "warning");
@@ -479,9 +433,7 @@ export default function BusinessUnitSetupPage() {
               <div className="flex overflow-x-auto border-b border-[#C8CDD2] bg-[#F6F8FC]">
                 {SETUP_TABS.map((tab) => {
                   const tabErrCount =
-                    tab.id === "header"
-                      ? Object.keys(headerErrors).length
-                      : tab.id === "general"
+                    tab.id === "general"
                       ? Object.keys(generalErrors).length
                       : tab.id === "value1"
                       ? Object.keys(currencyErrors.e1).length
@@ -497,7 +449,6 @@ export default function BusinessUnitSetupPage() {
                       ? Object.keys(optionalCurrencyErrors.eMemo).length
                       : 0;
                   const tabDirty =
-                    (tab.id === "header" && isHeaderDirty) ||
                     (tab.id === "general" && isGeneralDirty) ||
                     (tab.id === "value1" && isV1Dirty) ||
                     (tab.id === "value2" && isV2Dirty) ||
@@ -531,120 +482,12 @@ export default function BusinessUnitSetupPage() {
               </div>
 
               {selectedTab === "header" && (
-                <form onSubmit={handleSaveAll} className="space-y-4 p-6">
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <label className="block text-xs">
-                      <span className="mb-1 flex items-center gap-1 font-semibold uppercase tracking-wide text-slate-600">
-                        Business Unit Code
-                        <Lock className="h-3 w-3 text-slate-400" />
-                      </span>
-                      <input
-                        disabled
-                        value={bu.code}
-                        className="w-full border border-[#C8CDD2] bg-slate-100 px-3 py-2 font-mono text-sm font-bold text-slate-600"
-                      />
-                      <span className="mt-1 block text-[11px] text-slate-500">
-                        Immutable after creation.
-                      </span>
-                    </label>
-
-                    <div className="block text-xs">
-                      <span className="mb-1 block font-semibold uppercase tracking-wide text-[#5F6368]">
-                        Business Unit Group *
-                      </span>
-                      <CustomListbox
-                        ariaLabel="Business Unit Group"
-                        className="w-full"
-                        disabled={!canAdmin || bu.has_posted_transactions}
-                        value={groupId}
-                        onChange={(val) => setGroupId(val)}
-                        options={groups.map((g) => ({
-                          value: g.id,
-                          label: `${g.name} (${g.group_type_display})`,
-                        }))}
-                      />
-                    </div>
-                  </div>
-
-                  <label className="block text-xs">
-                    <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
-                      Business Unit Name *
-                    </span>
-                    <input
-                      required
-                      disabled={!canAdmin}
-                      maxLength={150}
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      className="w-full border border-[#C8CDD2] px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-                    />
-                    {headerErrors.name && <span className="mt-1 block text-xs text-red-600">{headerErrors.name}</span>}
-                  </label>
-
-                  <label className="block text-xs">
-                    <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
-                      Business Unit Description
-                    </span>
-                    <textarea
-                      rows={3}
-                      disabled={!canAdmin}
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      className="w-full border border-[#C8CDD2] px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-                    />
-                  </label>
-
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <label className="block text-xs">
-                      <span className="mb-1 block font-semibold uppercase tracking-wide text-slate-600">
-                        Language Description
-                      </span>
-                      <input
-                        disabled={!canAdmin}
-                        value={languageDesc}
-                        onChange={(e) => setLanguageDesc(e.target.value)}
-                        className="w-full border border-[#C8CDD2] px-3 py-2 text-sm outline-none focus:border-[#287EAD] disabled:bg-slate-100"
-                      />
-                    </label>
-
-                    <div className="block text-xs">
-                      <span className="mb-1 block font-semibold uppercase tracking-wide text-[#5F6368]">
-                        Setup Readiness Stage
-                      </span>
-                      <CustomListbox
-                        ariaLabel="Setup Readiness Stage"
-                        className="w-full"
-                        disabled={!canAdmin || bu.setup_status === "READY"}
-                        value={setupStatus}
-                        onChange={(val) => setSetupStatus(val as BUASetupStatus)}
-                        options={[
-                          { value: "DRAFT", label: "Draft" },
-                          { value: "INCOMPLETE", label: "Incomplete (Setup In Progress)" },
-                          ...(bu.setup_status === "READY" ? [{ value: "READY", label: "Ready" }] : []),
-                        ]}
-                      />
-                    </div>
-                  </div>
-
-                  <label className="flex items-center gap-2 text-xs text-[#182332]">
-                    <input
-                      type="checkbox"
-                      disabled={!canAdmin}
-                      checked={sscActive}
-                      onChange={(e) => setSscActive(e.target.checked)}
-                    />
-                    <span>SSC Active (configuration flag — connectivity: {bu.ssc_connectivity_display})</span>
-                  </label>
-                </form>
-              )}
-
-              {selectedTab === "identity" && (
-                <BusinessUnitIdentitySection
-                  buId={bu.id}
-                  organizationId={bu.organization_id}
+                <HeaderAndIdentityTab
+                  bu={bu}
+                  groups={groups}
                   canAdmin={canAdmin}
                   onNotify={pushToast}
-                  onSavedHeaderSync={() => void loadData()}
+                  onSaved={loadData}
                   onViewAudit={() => navigate("/bua?view=audit")}
                 />
               )}
@@ -768,7 +611,7 @@ export default function BusinessUnitSetupPage() {
                 />
               )}
 
-              {canAdmin && ["header", "general", "value1", "value2", "value3", "value4", "value5", "memo"].includes(selectedTab) && (
+              {canAdmin && ["general", "value1", "value2", "value3", "value4", "value5", "memo"].includes(selectedTab) && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#C8CDD2] bg-[#F6F8FC] px-6 py-3">
                   <input
                     maxLength={255}

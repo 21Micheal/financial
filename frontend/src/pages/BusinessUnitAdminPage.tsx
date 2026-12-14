@@ -9,6 +9,7 @@ import {
   Copy,
   FileBarChart2,
   FolderKanban,
+  FolderOpen,
   Globe,
   History,
   MapPin,
@@ -17,7 +18,6 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
-  Tag,
   Users,
   X,
 } from "lucide-react";
@@ -32,7 +32,6 @@ import {
 import { GroupFormModal } from "../components/bua/GroupFormModal";
 import { BusinessUnitCreateModal } from "../components/bua/BusinessUnitCreateModal";
 import { BusinessUnitCopyModal } from "../components/bua/BusinessUnitCopyModal";
-import { GroupRenameModal } from "../components/bua/GroupRenameModal";
 import { AddressMasterModal } from "../components/bua/AddressMasterModal";
 import { useAuthStore } from "../store/authStore";
 import {
@@ -203,7 +202,6 @@ export default function BusinessUnitAdminPage() {
     groups: BUAGroupNode[];
     units: BUABusinessUnitNode[];
   }>({ open: false, groups: [], units: [] });
-  const [renameGroupTarget, setRenameGroupTarget] = useState<BUAGroupNode | null>(null);
   const [domainAddressesModal, setDomainAddressesModal] = useState<{
     open: boolean;
     addresses: BUAAddressRecord[];
@@ -528,44 +526,27 @@ export default function BusinessUnitAdminPage() {
           </button>
         )}
 
-        {allowed.has("amend") && (
+        {row.entity_type === "GROUP" && (allowed.has("amend") || allowed.has("rename")) && (
           <button
             type="button"
-            onClick={() => {
-              if (row.entity_type === "GROUP") {
-                setGroupModal({ open: true, group: row });
-              } else if (row.entity_type === "BUSINESS_UNIT") {
-                navigate(`/bua/units/${row.id}/setup`);
-              }
-            }}
-            className="border border-[#C8CDD2] bg-white p-1.5 text-[#444746] hover:bg-[#F6F8FC] hover:text-[#1F1F1F]"
-            title={row.entity_type === "BUSINESS_UNIT" ? "Amend / Business Unit Setup" : "Amend Group"}
+            onClick={() => setGroupModal({ open: true, group: row })}
+            className="inline-flex items-center gap-1 border border-[#C8CDD2] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1F1F1F] hover:bg-[#F6F8FC]"
+            title="Amend / Rename Group"
           >
-            <Pencil className="h-3.5 w-3.5" />
+            <Pencil className="h-3 w-3" />
+            <span>Amend</span>
           </button>
         )}
 
-        {allowed.has("rename") && row.entity_type === "GROUP" && (
+        {row.entity_type === "BUSINESS_UNIT" && (
           <button
             type="button"
-            onClick={() => setRenameGroupTarget(row)}
-            className="border border-[#C8CDD2] bg-white px-2 py-1 text-[11px] font-medium text-[#1F1F1F] hover:bg-[#F6F8FC]"
-            title="Amend Group Name"
+            onClick={() => navigate(`/bua/units/${row.id}/setup`)}
+            className="inline-flex items-center gap-1 bg-[#287EAD] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#1f6a92]"
+            title="Open Business Unit Setup"
           >
-            <Tag className="mr-1 inline h-3 w-3 text-[#287EAD]" />
-            Rename
-          </button>
-        )}
-
-        {allowed.has("amend") && row.entity_type === "BUSINESS_UNIT" && (
-          <button
-            type="button"
-            onClick={() => navigate(`/bua/units/${row.id}/setup?tab=identity`)}
-            className="border border-[#C8CDD2] bg-white px-2 py-1 text-[11px] font-medium text-[#1F1F1F] hover:bg-[#F6F8FC]"
-            title="Business Unit Name & Addresses"
-          >
-            <MapPin className="mr-1 inline h-3 w-3 text-[#287EAD]" />
-            BUN
+            <FolderOpen className="h-3 w-3" />
+            <span>Open</span>
           </button>
         )}
 
@@ -1221,7 +1202,11 @@ export default function BusinessUnitAdminPage() {
                         </tr>
                       ) : (
                         filteredUnitsInGroup.map((bu) => (
-                          <tr key={bu.id} className="transition-colors hover:bg-[#F6F8FC]">
+                          <tr
+                            key={bu.id}
+                            onClick={() => navigate(`/bua/units/${bu.id}/setup`)}
+                            className="cursor-pointer transition-colors hover:bg-[#F6F8FC]"
+                          >
                             {visibleColumnsList.map((col) => (
                               <td key={col.key} className="px-4 py-3 align-middle">
                                 {renderCell(col.key, bu)}
@@ -1291,19 +1276,6 @@ export default function BusinessUnitAdminPage() {
           onCopied={(bu) => {
             setCopyBuModal({ open: false, groups: [], units: [] });
             pushToast(`Copied business unit to ${bu.code} (${bu.name}) in ${bu.business_unit_group}.`, "success");
-            void fetchDashboard();
-          }}
-        />
-      )}
-
-      {/* Group Rename Modal (Amend Group Name) */}
-      {renameGroupTarget && (
-        <GroupRenameModal
-          group={renameGroupTarget}
-          onClose={() => setRenameGroupTarget(null)}
-          onRenamed={(msg) => {
-            setRenameGroupTarget(null);
-            pushToast(msg, "success");
             void fetchDashboard();
           }}
         />

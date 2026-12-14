@@ -44,35 +44,75 @@ export function GroupFormModal({
   const [languageDesc, setLanguageDesc] = useState(group?.language_description || "English");
   const [sscActive, setSscActive] = useState(group?.ssc_active ?? false);
   const [comment, setComment] = useState("");
+  const [confirmRequired, setConfirmRequired] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setSaving(true);
     setError("");
-    try {
-      if (isEdit && group) {
-        await buaAPI.amendGroup(group.id, {
-          name: name.trim(),
-          group_type: groupType,
-          language_description: languageDesc.trim() || "English",
-          ssc_active: sscActive,
-          comment: comment.trim(),
-        });
-        onSaved(`Amended Business Unit Group '${name.trim()}'.`);
-      } else {
-        await buaAPI.createGroup({
-          organization_id: organizationId,
-          code: code.trim().toUpperCase(),
-          name: name.trim(),
-          group_type: groupType,
-          language_description: languageDesc.trim() || "English",
-          ssc_active: sscActive,
-          comment: comment.trim(),
-        });
-        onSaved(`Created ${groupType.replace("_", " ")} group '${name.trim()}'.`);
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError("Group Name is required.");
+      return;
+    }
+
+    if (isEdit && group) {
+      const nameChanged = trimmedName !== group.name;
+      const typeChanged = groupType !== group.group_type;
+      const otherChanged =
+        typeChanged ||
+        (languageDesc.trim() || "English") !== group.language_description ||
+        sscActive !== group.ssc_active;
+
+      if (!nameChanged && !otherChanged) {
+        onClose();
+        return;
       }
+
+      if ((nameChanged || typeChanged) && !confirmRequired) {
+        setConfirmRequired(true);
+        return;
+      }
+
+      setSaving(true);
+      try {
+        if (nameChanged && !otherChanged) {
+          await buaAPI.renameGroup(group.id, {
+            new_name: trimmedName,
+            comment: comment.trim(),
+          });
+        } else {
+          await buaAPI.amendGroup(group.id, {
+            name: trimmedName,
+            group_type: groupType,
+            language_description: languageDesc.trim() || "English",
+            ssc_active: sscActive,
+            comment: comment.trim(),
+          });
+        }
+        onSaved(`Amended Business Unit Group '${trimmedName}'.`);
+      } catch (err: any) {
+        setError(extractApiError(err, "Failed to amend Business Unit Group."));
+        setConfirmRequired(false);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await buaAPI.createGroup({
+        organization_id: organizationId,
+        code: code.trim().toUpperCase(),
+        name: trimmedName,
+        group_type: groupType,
+        language_description: languageDesc.trim() || "English",
+        ssc_active: sscActive,
+        comment: comment.trim(),
+      });
+      onSaved(`Created ${groupType.replace("_", " ")} group '${trimmedName}'.`);
     } catch (err: any) {
       setError(extractApiError(err, "Failed to save Business Unit Group."));
     } finally {
@@ -145,7 +185,10 @@ export function GroupFormModal({
               required
               maxLength={150}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                setConfirmRequired(false);
+              }}
               placeholder="e.g. Core Live Operations"
               className="w-full border border-[#C8CDD2] px-3 py-2 text-sm outline-none focus:border-[#287EAD]"
             />
@@ -170,7 +213,10 @@ export function GroupFormModal({
                   name="group_type"
                   value={opt.value}
                   checked={groupType === opt.value}
-                  onChange={() => setGroupType(opt.value)}
+                  onChange={() => {
+                    setGroupType(opt.value);
+                    setConfirmRequired(false);
+                  }}
                   className="mt-0.5"
                 />
                 <div>
@@ -203,6 +249,19 @@ export function GroupFormModal({
             />
           </label>
 
+          {confirmRequired && group && (
+            <div className="border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <strong>Confirm Group Amendment:</strong> Primary identifier and code{" "}
+              <code className="font-mono">{group.code}</code> remain unchanged, and all{" "}
+              <strong>{group.business_unit_count}</strong> attached business unit(s) stay linked.
+              {groupType !== group.group_type && (
+                <span>
+                  {" "}Changing group type to <strong>{groupType}</strong> updates operational module isolation for attached units.
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
             <button
               type="button"
@@ -216,7 +275,13 @@ export function GroupFormModal({
               disabled={saving}
               className="bg-[#287EAD] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6a92] disabled:opacity-50"
             >
-              {saving ? "Saving..." : isEdit ? "Save Amendments" : "Create Group"}
+              {saving
+                ? "Saving..."
+                : isEdit
+                ? confirmRequired
+                  ? "Confirm & Save Group"
+                  : "Save Amendments"
+                : "Create Group"}
             </button>
           </div>
         </form>

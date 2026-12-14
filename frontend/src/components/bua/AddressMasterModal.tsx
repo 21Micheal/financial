@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { Building2, Edit3, Plus, Search, X } from "lucide-react";
 import { clsx } from "../ui/clsx";
 import { buaAPI, type BUAAddressRecord } from "../../services/api";
@@ -117,8 +117,7 @@ export function AddressMasterModal({
     setMode("form");
   };
 
-  const handleSave = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleSave = async () => {
     setError("");
     if (!form.address_code.trim()) {
       setError("Address Code is required.");
@@ -265,7 +264,7 @@ export function AddressMasterModal({
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSave} className="space-y-4 text-xs">
+            <div className="space-y-4 text-xs">
               {error && <p className="font-medium text-red-700">{error}</p>}
 
               <div className="grid gap-3 sm:grid-cols-2">
@@ -446,14 +445,15 @@ export function AddressMasterModal({
                   Back to Addresses
                 </button>
                 <button
-                  type="submit"
+                  type="button"
                   disabled={saving}
+                  onClick={() => void handleSave()}
                   className="bg-[#287EAD] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6a92] disabled:opacity-50"
                 >
                   {saving ? "Saving..." : editing ? "Save Address Changes" : "Create Address"}
                 </button>
               </div>
-            </form>
+            </div>
           )}
         </div>
       </div>
