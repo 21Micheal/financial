@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Building2, Lock, Save } from "lucide-react";
 import { clsx } from "../components/ui/clsx";
 import CustomListbox from "../components/ui/CustomListbox";
@@ -21,6 +21,7 @@ import {
   validateValues4ToMemoClient,
 } from "../components/bua/CurrencyValuesTabs";
 import { DataAccessTab } from "../components/bua/DataAccessTab";
+import { BusinessUnitIdentitySection } from "../components/bua/BusinessUnitIdentitySection";
 import {
   buaAPI,
   type BUAAccountReference,
@@ -43,6 +44,7 @@ import { useAuthStore } from "../store/authStore";
 
 const SETUP_TABS = [
   { id: "header", label: "1. Header Information", implemented: true },
+  { id: "identity", label: "BUN & Addresses", implemented: true },
   { id: "general", label: "2. General Entries", implemented: true },
   { id: "value1", label: "3. Value 1 Entries", implemented: true },
   { id: "value2", label: "4. Value 2 Entries", implemented: true },
@@ -79,13 +81,17 @@ function toGeneralFormState(ge: BUASetupResponse["general_entries"]): GeneralEnt
 
 export default function BusinessUnitSetupPage() {
   const { buId } = useParams<{ buId: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const canAdmin = user?.role === "platform_admin" || user?.role === "admin";
 
+  const initialTabParam = searchParams.get("tab") || "header";
   const [setupData, setSetupData] = useState<BUASetupResponse | null>(null);
   const [groups, setGroups] = useState<BUAGroupNode[]>([]);
-  const [selectedTab, setSelectedTab] = useState("header");
+  const [selectedTab, setSelectedTab] = useState(
+    SETUP_TABS.some((t) => t.id === initialTabParam) ? initialTabParam : "header",
+  );
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -630,6 +636,17 @@ export default function BusinessUnitSetupPage() {
                     <span>SSC Active (configuration flag — connectivity: {bu.ssc_connectivity_display})</span>
                   </label>
                 </form>
+              )}
+
+              {selectedTab === "identity" && (
+                <BusinessUnitIdentitySection
+                  buId={bu.id}
+                  organizationId={bu.organization_id}
+                  canAdmin={canAdmin}
+                  onNotify={pushToast}
+                  onSavedHeaderSync={() => void loadData()}
+                  onViewAudit={() => navigate("/bua?view=audit")}
+                />
               )}
 
               {selectedTab === "general" && (

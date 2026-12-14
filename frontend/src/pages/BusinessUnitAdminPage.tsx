@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Activity,
   ArrowLeft,
@@ -11,11 +11,13 @@ import {
   FolderKanban,
   Globe,
   History,
+  MapPin,
   Pencil,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
+  Tag,
   Users,
   X,
 } from "lucide-react";
@@ -30,9 +32,12 @@ import {
 import { GroupFormModal } from "../components/bua/GroupFormModal";
 import { BusinessUnitCreateModal } from "../components/bua/BusinessUnitCreateModal";
 import { BusinessUnitCopyModal } from "../components/bua/BusinessUnitCopyModal";
+import { GroupRenameModal } from "../components/bua/GroupRenameModal";
+import { AddressMasterModal } from "../components/bua/AddressMasterModal";
 import { useAuthStore } from "../store/authStore";
 import {
   buaAPI,
+  type BUAAddressRecord,
   type BUAAuditLogEntry,
   type BUABusinessUnitNode,
   type BUAConnectionStatus,
@@ -146,6 +151,7 @@ interface ActionNoticeModalState {
 
 export default function BusinessUnitAdminPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user, logout } = useAuthStore();
   const canManageUsers = user?.role === "platform_admin" || user?.role === "admin";
   const sessionKeyRef = useRef<string>(getOrCreateTabSessionKey());
@@ -155,7 +161,9 @@ export default function BusinessUnitAdminPage() {
   const [selectedOrgId, setSelectedOrgId] = useState<string>("");
   const [selectedGroupId, setSelectedGroupId] = useState<string>("");
   const [viewLevel, setViewLevel] = useState<ViewLevel>("domains");
-  const [activeNav, setActiveNav] = useState<"directory" | "audit">("directory");
+  const [activeNav, setActiveNav] = useState<"directory" | "audit">(
+    searchParams.get("view") === "audit" ? "audit" : "directory",
+  );
   const [loading, setLoading] = useState(true);
 
   // Filters, search, sorting, pagination
@@ -195,6 +203,11 @@ export default function BusinessUnitAdminPage() {
     groups: BUAGroupNode[];
     units: BUABusinessUnitNode[];
   }>({ open: false, groups: [], units: [] });
+  const [renameGroupTarget, setRenameGroupTarget] = useState<BUAGroupNode | null>(null);
+  const [domainAddressesModal, setDomainAddressesModal] = useState<{
+    open: boolean;
+    addresses: BUAAddressRecord[];
+  }>({ open: false, addresses: [] });
 
   const [auditLogs, setAuditLogs] = useState<BUAAuditLogEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
@@ -300,7 +313,7 @@ export default function BusinessUnitAdminPage() {
       if (syncFilter === "true" && !u.synchronisation_required) return false;
       if (syncFilter === "false" && u.synchronisation_required) return false;
       if (q) {
-        const hay = `${u.code} ${u.name} ${u.description || ""} ${u.comment || ""} ${u.action_code || ""}`.toLowerCase();
+        const hay = `${u.code} ${u.name} ${u.description || ""} ${u.lookup_code || ""} ${u.short_heading || ""} ${u.comment || ""} ${u.action_code || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -411,6 +424,7 @@ export default function BusinessUnitAdminPage() {
             {row.entity_type === "BUSINESS_UNIT" && (
               <span className="text-[11px] text-[#5F6368]">
                 Setup: {row.setup_status_display}
+                {row.lookup_code ? ` • Lookup: ${row.lookup_code}` : ""}
                 {row.has_posted_transactions ? " • Posted Records" : ""}
               </span>
             )}
@@ -528,6 +542,30 @@ export default function BusinessUnitAdminPage() {
             title={row.entity_type === "BUSINESS_UNIT" ? "Amend / Business Unit Setup" : "Amend Group"}
           >
             <Pencil className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        {allowed.has("rename") && row.entity_type === "GROUP" && (
+          <button
+            type="button"
+            onClick={() => setRenameGroupTarget(row)}
+            className="border border-[#C8CDD2] bg-white px-2 py-1 text-[11px] font-medium text-[#1F1F1F] hover:bg-[#F6F8FC]"
+            title="Amend Group Name"
+          >
+            <Tag className="mr-1 inline h-3 w-3 text-[#287EAD]" />
+            Rename
+          </button>
+        )}
+
+        {allowed.has("amend") && row.entity_type === "BUSINESS_UNIT" && (
+          <button
+            type="button"
+            onClick={() => navigate(`/bua/units/${row.id}/setup?tab=identity`)}
+            className="border border-[#C8CDD2] bg-white px-2 py-1 text-[11px] font-medium text-[#1F1F1F] hover:bg-[#F6F8FC]"
+            title="Business Unit Name & Addresses"
+          >
+            <MapPin className="mr-1 inline h-3 w-3 text-[#287EAD]" />
+            BUN
           </button>
         )}
 
@@ -790,6 +828,26 @@ export default function BusinessUnitAdminPage() {
                   />
                 )}
 
+                {viewLevel === "groups" && dashboard && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const { data } = await buaAPI.listAddresses({
+                          organization_id: dashboard.selected_organization_id,
+                        });
+                        setDomainAddressesModal({ open: true, addresses: data.results || [] });
+                      } catch {
+                        pushToast("Failed to load Domain addresses.", "error");
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 border border-[#C8CDD2] bg-white px-3 py-1.5 text-xs font-medium text-[#1F1F1F] hover:bg-[#F6F8FC]"
+                  >
+                    <MapPin className="h-3.5 w-3.5 text-[#287EAD]" />
+                    Addresses
+                  </button>
+                )}
+
                 {viewLevel === "groups" && dashboard?.permissions.can_create_group && (
                   <button
                     type="button"
@@ -833,7 +891,7 @@ export default function BusinessUnitAdminPage() {
                         setSearch(e.target.value);
                         setPage(1);
                       }}
-                      placeholder={viewLevel === "groups" ? "Search groups..." : "Search business units..."}
+                      placeholder={viewLevel === "groups" ? "Search groups..." : "Search units, code or lookup code..."}
                       className="w-full border border-[#C8CDD2] bg-white py-1.5 pl-8 pr-7 text-xs outline-none focus:border-[#287EAD]"
                     />
                     {search && (
@@ -1234,6 +1292,38 @@ export default function BusinessUnitAdminPage() {
             setCopyBuModal({ open: false, groups: [], units: [] });
             pushToast(`Copied business unit to ${bu.code} (${bu.name}) in ${bu.business_unit_group}.`, "success");
             void fetchDashboard();
+          }}
+        />
+      )}
+
+      {/* Group Rename Modal (Amend Group Name) */}
+      {renameGroupTarget && (
+        <GroupRenameModal
+          group={renameGroupTarget}
+          onClose={() => setRenameGroupTarget(null)}
+          onRenamed={(msg) => {
+            setRenameGroupTarget(null);
+            pushToast(msg, "success");
+            void fetchDashboard();
+          }}
+        />
+      )}
+
+      {/* Domain-Scoped Master Addresses Administration Modal */}
+      {domainAddressesModal.open && dashboard && (
+        <AddressMasterModal
+          organizationId={dashboard.selected_organization_id}
+          addresses={domainAddressesModal.addresses}
+          canAdmin={Boolean(dashboard.permissions.can_manage_addresses)}
+          onClose={() => setDomainAddressesModal({ open: false, addresses: [] })}
+          onSaved={(savedAddr, isNew) => {
+            setDomainAddressesModal((prev) => ({
+              ...prev,
+              addresses: isNew
+                ? [...prev.addresses, savedAddr].sort((a, b) => a.address_code.localeCompare(b.address_code))
+                : prev.addresses.map((x) => (x.id === savedAddr.id ? savedAddr : x)),
+            }));
+            pushToast(`${isNew ? "Created" : "Updated"} address ${savedAddr.address_code}.`, "success");
           }}
         />
       )}

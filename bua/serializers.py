@@ -7,11 +7,15 @@ from rest_framework import serializers
 from .models import (
     AccountReference,
     AccountTypeChoice,
+    AddressDesignation,
+    AddressRecord,
     BUAAuditLog,
     BUDGET_LEDGER_CHOICES,
     BusinessUnit,
+    BusinessUnitAddressLink,
     BusinessUnitConfig,
     BusinessUnitGroup,
+    BusinessUnitNameConfig,
     BusinessUnitOperationLock,
     BusinessUnitUserAccess,
     ConnectionStatus,
@@ -28,6 +32,9 @@ from .models import (
     MemoPostRule,
     MonthFormatChoice,
     OperationLockType,
+    PaymentMethod,
+    PaymentMethodDirection,
+    PaymentTermsGroup,
     SetupStatus,
     V1BalancingMode,
     V1PostRule,
@@ -71,6 +78,8 @@ class BusinessUnitNodeSerializer(serializers.ModelSerializer):
     action_date = serializers.SerializerMethodField()
     action_time = serializers.SerializerMethodField()
     comment = serializers.CharField(source="last_action_comment", read_only=True)
+    lookup_code = serializers.SerializerMethodField()
+    short_heading = serializers.SerializerMethodField()
     allowed_actions = serializers.SerializerMethodField()
 
     class Meta:
@@ -85,6 +94,8 @@ class BusinessUnitNodeSerializer(serializers.ModelSerializer):
             "code",
             "name",
             "description",
+            "lookup_code",
+            "short_heading",
             "group_type",
             "group_type_display",
             "is_live_environment",
@@ -122,6 +133,14 @@ class BusinessUnitNodeSerializer(serializers.ModelSerializer):
     def get_action_time(self, obj):
         _, time_str = _format_action_datetime(obj.last_action_at)
         return time_str
+
+    def get_lookup_code(self, obj) -> str:
+        bun = getattr(obj, "bun_config", None)
+        return bun.lookup_code if bun is not None else ""
+
+    def get_short_heading(self, obj) -> str:
+        bun = getattr(obj, "bun_config", None)
+        return bun.short_heading if bun is not None else ""
 
     def get_allowed_actions(self, obj) -> list[str]:
         caps = self.context.get("capabilities", {})
@@ -229,6 +248,8 @@ class BusinessUnitGroupNodeSerializer(serializers.ModelSerializer):
             actions.append("create_bu")
         if caps.get("can_amend_group"):
             actions.append("amend")
+        if caps.get("can_rename_group"):
+            actions.append("rename")
         if caps.get("can_change_status"):
             actions.append("status")
         if caps.get("can_generate_report"):
@@ -917,4 +938,183 @@ def serialize_bu_data_access_context(bu: BusinessUnit) -> dict:
             for u in org_users
         ],
         "active_locks": [serialize_operation_lock(lk) for lk in active_locks],
+    }
+
+
+# ── Phase 6 Extension (Stage 1): BUN, Addresses & Group Rename Serializers ───
+
+
+class PaymentTermsGroupSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PaymentTermsGroup
+        fields = ["id", "domain_id", "code", "name", "net_days", "description", "is_active"]
+
+
+class PaymentTermsGroupInputSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField(required=False, allow_null=True)
+    code = serializers.CharField(max_length=20)
+    name = serializers.CharField(max_length=150)
+    net_days = serializers.IntegerField(min_value=0, max_value=3650, default=30)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    is_active = serializers.BooleanField(default=True)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class PaymentMethodSerializer(serializers.ModelSerializer):
+    direction_display = serializers.CharField(source="get_direction_display", read_only=True)
+
+    class Meta:
+        model = PaymentMethod
+        fields = [
+            "id",
+            "domain_id",
+            "code",
+            "name",
+            "direction",
+            "direction_display",
+            "description",
+            "is_active",
+        ]
+
+
+class PaymentMethodInputSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField(required=False, allow_null=True)
+    code = serializers.CharField(max_length=20)
+    name = serializers.CharField(max_length=150)
+    direction = serializers.ChoiceField(choices=PaymentMethodDirection.choices, default=PaymentMethodDirection.BOTH)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    is_active = serializers.BooleanField(default=True)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class AddressRecordSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AddressRecord
+        fields = [
+            "id",
+            "domain_id",
+            "address_code",
+            "description",
+            "contact_name",
+            "line_1",
+            "line_2",
+            "line_3",
+            "city",
+            "state_county",
+            "postal_code",
+            "country",
+            "telephone",
+            "alt_telephone",
+            "email",
+            "notes",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+
+
+class AddressRecordInputSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField(required=False, allow_null=True)
+    address_code = serializers.CharField(max_length=20)
+    description = serializers.CharField(max_length=150)
+    contact_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    line_1 = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    line_2 = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    line_3 = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    state_county = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    postal_code = serializers.CharField(max_length=30, required=False, allow_blank=True, default="")
+    country = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    telephone = serializers.CharField(max_length=40, required=False, allow_blank=True, default="")
+    alt_telephone = serializers.CharField(max_length=40, required=False, allow_blank=True, default="")
+    email = serializers.EmailField(max_length=254, required=False, allow_blank=True, default="")
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    is_active = serializers.BooleanField(default=True)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class BusinessUnitAddressLinkInputSerializer(serializers.Serializer):
+    designation = serializers.ChoiceField(choices=AddressDesignation.choices)
+    address_id = serializers.UUIDField(required=False, allow_null=True)
+    address_code = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
+    notes = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class BusinessUnitNameInputSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=150, required=False)
+    description = serializers.CharField(required=False, allow_blank=False)
+    lookup_code = serializers.CharField(max_length=30, required=False, allow_blank=True)
+    short_heading = serializers.CharField(max_length=30, required=False, allow_blank=True)
+    payment_terms_group_id = serializers.UUIDField(required=False, allow_null=True)
+    email = serializers.EmailField(max_length=254, required=False, allow_blank=True)
+    invoice_address_id = serializers.UUIDField(required=False, allow_null=True)
+    invoice_address_code = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
+    web_url = serializers.URLField(max_length=255, required=False, allow_blank=True)
+    preferred_payment_method_id = serializers.UUIDField(required=False, allow_null=True)
+    payment_receipt_method_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class BusinessUnitNameAndAddressesPayloadSerializer(serializers.Serializer):
+    bun = BusinessUnitNameInputSerializer(required=False)
+    address_links = BusinessUnitAddressLinkInputSerializer(many=True, required=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class BusinessUnitGroupRenameSerializer(serializers.Serializer):
+    new_name = serializers.CharField(max_length=150)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+def serialize_bu_name_and_addresses(bu: BusinessUnit) -> dict:
+    from .services_identity import get_or_create_bu_name_config
+
+    bun = get_or_create_bu_name_config(bu)
+    links = (
+        BusinessUnitAddressLink.objects.filter(business_unit=bu)
+        .select_related("address")
+        .order_by("designation")
+    )
+    return {
+        "business_unit_id": str(bu.id),
+        "business_unit_code": bu.code,
+        "name": bu.name,
+        "description": bu.description or bu.name,
+        "lookup_code": bun.lookup_code,
+        "short_heading": bun.short_heading,
+        "payment_terms_group_id": str(bun.payment_terms_group_id) if bun.payment_terms_group_id else None,
+        "payment_terms_group_code": bun.payment_terms_group.code if bun.payment_terms_group_id else None,
+        "payment_terms_group_name": bun.payment_terms_group.name if bun.payment_terms_group_id else None,
+        "payment_terms_informational_note": (
+            "Informational at the Business Unit level; does not automatically override "
+            "payment terms on Customer, Supplier, or Transaction records."
+        ),
+        "email": bun.email,
+        "invoice_address_id": str(bun.invoice_address_id) if bun.invoice_address_id else None,
+        "invoice_address_code": bun.invoice_address.address_code if bun.invoice_address_id else None,
+        "invoice_address": AddressRecordSerializer(bun.invoice_address).data if bun.invoice_address_id else None,
+        "web_url": bun.web_url,
+        "preferred_payment_method_id": (
+            str(bun.preferred_payment_method_id) if bun.preferred_payment_method_id else None
+        ),
+        "preferred_payment_method_code": (
+            bun.preferred_payment_method.code if bun.preferred_payment_method_id else None
+        ),
+        "payment_receipt_method_id": (
+            str(bun.payment_receipt_method_id) if bun.payment_receipt_method_id else None
+        ),
+        "payment_receipt_method_code": (
+            bun.payment_receipt_method.code if bun.payment_receipt_method_id else None
+        ),
+        "address_links": [
+            {
+                "id": str(lnk.id),
+                "designation": lnk.designation,
+                "designation_display": lnk.get_designation_display(),
+                "address_id": str(lnk.address_id),
+                "address_code": lnk.address.address_code,
+                "address": AddressRecordSerializer(lnk.address).data,
+                "notes": lnk.notes,
+            }
+            for lnk in links
+        ],
     }

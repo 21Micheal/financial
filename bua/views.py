@@ -16,6 +16,8 @@ from licensing.models import ClientOrganization
 
 from .models import (
     AccountReference,
+    AddressDesignation,
+    AddressRecord,
     AuditEntityType,
     AuditResult,
     BUAAuditLog,
@@ -30,6 +32,8 @@ from .models import (
     FinancialCalendar,
     GroupType,
     MAX_BUSINESS_UNITS_PER_GROUP,
+    PaymentMethod,
+    PaymentTermsGroup,
 )
 from .permissions import (
     CanAdministerBUA,
@@ -45,6 +49,7 @@ from .permissions import (
 from .serializers import (
     AccountReferenceCreateSerializer,
     AccountReferenceSerializer,
+    AddressRecordSerializer,
     BUAAuditLogSerializer,
     BusinessUnitAmendSerializer,
     BusinessUnitCopySerializer,
@@ -70,10 +75,13 @@ from .serializers import (
     FinancialCalendarCreateSerializer,
     FinancialCalendarSerializer,
     OperationLockAcquireSerializer,
+    PaymentMethodSerializer,
+    PaymentTermsGroupSerializer,
     SessionDisconnectSerializer,
     SessionHeartbeatSerializer,
     StatusTransitionSerializer,
     serialize_bu_data_access_context,
+    serialize_bu_name_and_addresses,
     serialize_currency_values_1_to_3,
     serialize_data_access_group,
     serialize_general_entries,
@@ -232,11 +240,14 @@ class BUADashboardView(APIView):
             filtered_units_qs = filtered_units_qs.filter(
                 Q(code__icontains=search)
                 | Q(name__icontains=search)
+                | Q(description__icontains=search)
+                | Q(bun_config__lookup_code__icontains=search)
+                | Q(bun_config__short_heading__icontains=search)
                 | Q(group__name__icontains=search)
                 | Q(group__code__icontains=search)
                 | Q(last_action_code__icontains=search)
                 | Q(last_action_comment__icontains=search)
-            )
+            ).distinct()
 
         if ordering == "-name":
             filtered_units_qs = filtered_units_qs.order_by("-code", "-name")
@@ -875,10 +886,14 @@ def _setup_response_payload(bu: BusinessUnit, user) -> dict:
         .select_related("group")
         .order_by("code")
     )
+    addresses = AddressRecord.objects.filter(domain=bu.domain, is_active=True).order_by("address_code")
+    pay_terms = PaymentTermsGroup.objects.filter(domain=bu.domain, is_active=True).order_by("code")
+    pay_methods = PaymentMethod.objects.filter(domain=bu.domain, is_active=True).order_by("code")
     currency_values = serialize_currency_values_1_to_3(cfg)
 
     return {
         "header": BusinessUnitDetailSerializer(bu, context=ctx).data,
+        "name_and_addresses": serialize_bu_name_and_addresses(bu),
         "general_entries": serialize_general_entries(bu, cfg, user),
         **currency_values,
         "data_access": serialize_bu_data_access_context(bu),
@@ -890,6 +905,10 @@ def _setup_response_payload(bu: BusinessUnit, user) -> dict:
             "data_access_groups": [
                 {"id": str(d.id), "code": d.code, "name": d.name} for d in dags
             ],
+            "addresses": AddressRecordSerializer(addresses, many=True).data,
+            "payment_terms_groups": PaymentTermsGroupSerializer(pay_terms, many=True).data,
+            "payment_methods": PaymentMethodSerializer(pay_methods, many=True).data,
+            "address_designations": [{"value": k, "label": v} for k, v in AddressDesignation.choices],
             "archive_candidates": [
                 {
                     "id": str(c.id),

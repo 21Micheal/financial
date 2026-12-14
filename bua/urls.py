@@ -29,14 +29,30 @@ from .views import (
     SessionDisconnectView,
     SessionHeartbeatView,
 )
+from .views_identity import (
+    AddressRecordDetailView,
+    AddressRecordListCreateView,
+    BusinessUnitGroupRenameView,
+    BusinessUnitNameAndAddressesView,
+    PaymentMethodDetailView,
+    PaymentMethodListCreateView,
+    PaymentTermsGroupDetailView,
+    PaymentTermsGroupListCreateView,
+)
 
 urlpatterns = [
     path("dashboard/", BUADashboardView.as_view(), name="bua-dashboard"),
     path("groups/", BusinessUnitGroupListCreateView.as_view(), name="bua-groups"),
     path("groups/<uuid:group_id>/", BusinessUnitGroupDetailView.as_view(), name="bua-group-detail"),
+    path("groups/<uuid:group_id>/rename/", BusinessUnitGroupRenameView.as_view(), name="bua-group-rename"),
     path("business-units/", BusinessUnitListCreateView.as_view(), name="bua-business-units"),
     path("business-units/copy/", BusinessUnitCopyView.as_view(), name="bua-business-unit-copy"),
     path("business-units/<uuid:bu_id>/", BusinessUnitDetailView.as_view(), name="bua-business-unit-detail"),
+    path(
+        "business-units/<uuid:bu_id>/name-and-addresses/",
+        BusinessUnitNameAndAddressesView.as_view(),
+        name="bua-bu-name-and-addresses",
+    ),
     path("business-units/<uuid:bu_id>/setup/", BusinessUnitSetupView.as_view(), name="bua-business-unit-setup"),
     path(
         "business-units/<uuid:bu_id>/setup/validate/",
@@ -70,6 +86,12 @@ urlpatterns = [
     path("reference/rates/period/", CurrencyPeriodRateListCreateView.as_view(), name="bua-period-rates"),
     path("reference/rates/daily/", CurrencyDailyRateListCreateView.as_view(), name="bua-daily-rates"),
     path("reference/accounts/", AccountReferenceListCreateView.as_view(), name="bua-accounts"),
+    path("addresses/", AddressRecordListCreateView.as_view(), name="bua-addresses"),
+    path("addresses/<uuid:addr_id>/", AddressRecordDetailView.as_view(), name="bua-address-detail"),
+    path("payment-terms-groups/", PaymentTermsGroupListCreateView.as_view(), name="bua-payment-terms-groups"),
+    path("payment-terms-groups/<uuid:ptg_id>/", PaymentTermsGroupDetailView.as_view(), name="bua-payment-terms-group-detail"),
+    path("payment-methods/", PaymentMethodListCreateView.as_view(), name="bua-payment-methods"),
+    path("payment-methods/<uuid:pm_id>/", PaymentMethodDetailView.as_view(), name="bua-payment-method-detail"),
     path("currencies/calculate-preview/", CurrencyCalculatePreviewView.as_view(), name="bua-calc-preview"),
     path("currencies/balance-preview/", JournalBalancePreviewView.as_view(), name="bua-balance-preview"),
     path("sessions/heartbeat/", SessionHeartbeatView.as_view(), name="bua-session-heartbeat"),

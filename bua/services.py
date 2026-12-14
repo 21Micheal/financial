@@ -1135,6 +1135,37 @@ def copy_business_unit(
                 setattr(dest_cfg, attr, getattr(src_cfg, attr))
             dest_cfg.save()
 
+        from .models import BusinessUnitAddressLink, BusinessUnitNameConfig
+
+        src_bun = BusinessUnitNameConfig.objects.filter(business_unit=source_bu).first()
+        if src_bun is not None:
+            BusinessUnitNameConfig.objects.update_or_create(
+                business_unit=new_bu,
+                defaults={
+                    "domain": domain,
+                    # Do not copy lookup_code to avoid violating Domain uniqueness
+                    "lookup_code": "",
+                    "short_heading": src_bun.short_heading,
+                    "payment_terms_group": src_bun.payment_terms_group,
+                    "email": src_bun.email,
+                    "invoice_address": src_bun.invoice_address,
+                    "web_url": src_bun.web_url,
+                    "preferred_payment_method": src_bun.preferred_payment_method,
+                    "payment_receipt_method": src_bun.payment_receipt_method,
+                    "updated_by": actor,
+                },
+            )
+        for src_link in BusinessUnitAddressLink.objects.filter(business_unit=source_bu):
+            BusinessUnitAddressLink.objects.get_or_create(
+                business_unit=new_bu,
+                designation=src_link.designation,
+                defaults={
+                    "address": src_link.address,
+                    "notes": src_link.notes,
+                    "updated_by": actor,
+                },
+            )
+
     record_bua_audit(
         entity_type=AuditEntityType.BUSINESS_UNIT,
         entity_id=str(new_bu.id),

@@ -81,6 +81,10 @@ class AuditEntityType(models.TextChoices):
     DOMAIN = "DOMAIN", "Domain"
     GROUP = "GROUP", "Business Unit Group"
     BUSINESS_UNIT = "BUSINESS_UNIT", "Business Unit"
+    BUSINESS_UNIT_NAME = "BUSINESS_UNIT_NAME", "Business Unit Name"
+    ADDRESS = "ADDRESS", "Address Record"
+    PAYMENT_TERMS = "PAYMENT_TERMS", "Payment Terms Group"
+    PAYMENT_METHOD = "PAYMENT_METHOD", "Payment Method"
     DATA_ACCESS = "DATA_ACCESS", "Data Access"
     SESSION = "SESSION", "Operator Session"
     OPERATION_LOCK = "OPERATION_LOCK", "Operation Lock"
@@ -1701,6 +1705,373 @@ class BusinessUnitConfig(models.Model):
         else:
             if self.memo_post_rule == MemoPostRule.UNDEFINED:
                 raise ValidationError({"memo_post_rule": "Select Optional or Required on Memo Accounts when Memo Value is enabled."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+
+# ── Phase 6 Extension (Stage 1): Business Unit Name & Address Master Data ─────
+
+BU_PRIMARY_ADDRESS_CODE = "0000000000"
+SHORT_HEADING_MAX_LEN = 30
+
+
+def default_short_heading(text: str, max_len: int = SHORT_HEADING_MAX_LEN) -> str:
+    """Return a clean shortened heading derived from the operating entity description/name."""
+    cleaned = " ".join((text or "").split()).strip()
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[:max_len].rstrip()
+
+
+class PaymentMethodDirection(models.TextChoices):
+    PAYMENT = "PAYMENT", "Supplier Payment"
+    RECEIPT = "RECEIPT", "Customer Receipt"
+    BOTH = "BOTH", "Payment & Receipt"
+
+
+class AddressDesignation(models.TextChoices):
+    PRIMARY = "PRIMARY", "Primary Business Unit Address"
+    REGISTERED = "REGISTERED", "Registered Address"
+    PHYSICAL = "PHYSICAL", "Physical Address"
+    POSTAL = "POSTAL", "Postal Address"
+    DEFAULT_INVOICE = "DEFAULT_INVOICE", "Default Invoice Address"
+
+
+class PaymentTermsGroup(models.Model):
+    """Domain-scoped Payment Terms Group master data (informational at BU level)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="payment_terms_groups",
+    )
+    code = models.CharField(max_length=20)
+    name = models.CharField(max_length=150)
+    net_days = models.PositiveSmallIntegerField(
+        default=30,
+        validators=[MinValueValidator(0), MaxValueValidator(3650)],
+    )
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["code"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["domain", "code"],
+                name="uq_bua_pay_terms_domain_code",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.code} - {self.name}"
+
+    def clean(self):
+        self.code = (self.code or "").strip().upper()
+        self.name = (self.name or "").strip()
+        if not self.code:
+            raise ValidationError({"code": "Payment Terms Group code is required."})
+        if not self.name:
+            raise ValidationError({"name": "Payment Terms Group name is required."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+
+class PaymentMethod(models.Model):
+    """Domain-scoped Payment / Receipt Method master data."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="payment_methods",
+    )
+    code = models.CharField(max_length=20)
+    name = models.CharField(max_length=150)
+    direction = models.CharField(
+        max_length=16,
+        choices=PaymentMethodDirection.choices,
+        default=PaymentMethodDirection.BOTH,
+    )
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["code"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["domain", "code"],
+                name="uq_bua_pay_method_domain_code",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.code} - {self.name} ({self.get_direction_display()})"
+
+    def clean(self):
+        self.code = (self.code or "").strip().upper()
+        self.name = (self.name or "").strip()
+        if not self.code:
+            raise ValidationError({"code": "Payment method code is required."})
+        if not self.name:
+            raise ValidationError({"name": "Payment method name is required."})
+        if self.direction not in PaymentMethodDirection.values:
+            raise ValidationError({"direction": "Invalid payment method direction."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+
+class AddressRecord(models.Model):
+    """Reusable Domain-scoped Address master record shared across BUA and future modules."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="addresses",
+    )
+    address_code = models.CharField(max_length=20)
+    description = models.CharField(max_length=150)
+    contact_name = models.CharField(max_length=150, blank=True, default="")
+    line_1 = models.CharField(max_length=150, blank=True, default="")
+    line_2 = models.CharField(max_length=150, blank=True, default="")
+    line_3 = models.CharField(max_length=150, blank=True, default="")
+    city = models.CharField(max_length=100, blank=True, default="")
+    state_county = models.CharField(max_length=100, blank=True, default="")
+    postal_code = models.CharField(max_length=30, blank=True, default="")
+    country = models.CharField(max_length=100, blank=True, default="")
+    telephone = models.CharField(max_length=40, blank=True, default="")
+    alt_telephone = models.CharField(max_length=40, blank=True, default="")
+    email = models.EmailField(max_length=254, blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["address_code", "description"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["domain", "address_code"],
+                name="uq_bua_address_domain_code",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["domain", "description"]),
+            models.Index(fields=["domain", "is_active"]),
+        ]
+
+    def __str__(self):
+        return f"{self.address_code} - {self.description}"
+
+    def clean(self):
+        # Preserve leading zeros (e.g. '0000000000' SunSystems BU primary address convention)
+        self.address_code = (self.address_code or "").strip().upper()
+        self.description = (self.description or "").strip()
+        self.email = (self.email or "").strip()
+        if not self.address_code:
+            raise ValidationError({"address_code": "Address Code is required."})
+        if " " in self.address_code:
+            raise ValidationError({"address_code": "Address Code cannot contain spaces."})
+        if not self.description:
+            raise ValidationError({"description": "Address Description is required."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+
+class BusinessUnitNameConfig(models.Model):
+    """SunSystems Business Unit Name (BUN) identity & default payment/contact settings."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="bun_configs",
+    )
+    business_unit = models.OneToOneField(
+        BusinessUnit,
+        on_delete=models.CASCADE,
+        related_name="bun_config",
+    )
+    lookup_code = models.CharField(max_length=30, blank=True, default="")
+    short_heading = models.CharField(max_length=SHORT_HEADING_MAX_LEN, blank=True, default="")
+    payment_terms_group = models.ForeignKey(
+        PaymentTermsGroup,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="business_units",
+    )
+    email = models.EmailField(max_length=254, blank=True, default="")
+    invoice_address = models.ForeignKey(
+        AddressRecord,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="bun_invoice_targets",
+    )
+    web_url = models.URLField(max_length=255, blank=True, default="")
+    preferred_payment_method = models.ForeignKey(
+        PaymentMethod,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="preferred_payment_bus",
+    )
+    payment_receipt_method = models.ForeignKey(
+        PaymentMethod,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="payment_receipt_bus",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="updated_bun_configs",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["domain", "lookup_code"],
+                condition=~Q(lookup_code=""),
+                name="uq_bua_bun_domain_lookup_code",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["domain", "lookup_code"]),
+        ]
+
+    def __str__(self):
+        return f"BUN {self.business_unit.code} ({self.short_heading or self.business_unit.name})"
+
+    def clean(self):
+        self.lookup_code = (self.lookup_code or "").strip().upper()
+        self.short_heading = (self.short_heading or "").strip()
+        self.email = (self.email or "").strip()
+        self.web_url = (self.web_url or "").strip()
+
+        if self.business_unit_id:
+            self.domain_id = self.business_unit.domain_id
+            if not self.short_heading:
+                source_text = self.business_unit.description or self.business_unit.name
+                self.short_heading = default_short_heading(source_text)
+
+        if self.payment_terms_group_id:
+            if self.payment_terms_group.domain_id != self.domain_id:
+                raise ValidationError(
+                    {"payment_terms_group": "Payment Terms Group must belong to the same Domain."}
+                )
+            if not self.payment_terms_group.is_active:
+                raise ValidationError({"payment_terms_group": "Selected Payment Terms Group is inactive."})
+
+        if self.invoice_address_id:
+            if self.invoice_address.domain_id != self.domain_id:
+                raise ValidationError(
+                    {"invoice_address": "Invoice Address must belong to the same organization Domain."}
+                )
+            if not self.invoice_address.is_active:
+                raise ValidationError({"invoice_address": "Selected Invoice Address is inactive."})
+
+        if self.preferred_payment_method_id:
+            if self.preferred_payment_method.domain_id != self.domain_id:
+                raise ValidationError(
+                    {"preferred_payment_method": "Preferred Payment Method must belong to the same Domain."}
+                )
+            if not self.preferred_payment_method.is_active:
+                raise ValidationError({"preferred_payment_method": "Selected Preferred Payment Method is inactive."})
+            if self.preferred_payment_method.direction == PaymentMethodDirection.RECEIPT:
+                raise ValidationError(
+                    {"preferred_payment_method": "Selected method is Receipt-only and cannot be used for supplier payments."}
+                )
+
+        if self.payment_receipt_method_id:
+            if self.payment_receipt_method.domain_id != self.domain_id:
+                raise ValidationError(
+                    {"payment_receipt_method": "Payment Receipt Method must belong to the same Domain."}
+                )
+            if not self.payment_receipt_method.is_active:
+                raise ValidationError({"payment_receipt_method": "Selected Payment Receipt Method is inactive."})
+            if self.payment_receipt_method.direction == PaymentMethodDirection.PAYMENT:
+                raise ValidationError(
+                    {"payment_receipt_method": "Selected method is Payment-only and cannot be used for customer receipts."}
+                )
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+
+class BusinessUnitAddressLink(models.Model):
+    """Associates a Business Unit with master AddressRecords by role/designation."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    business_unit = models.ForeignKey(
+        BusinessUnit,
+        on_delete=models.CASCADE,
+        related_name="address_links",
+    )
+    address = models.ForeignKey(
+        AddressRecord,
+        on_delete=models.PROTECT,
+        related_name="bu_links",
+    )
+    designation = models.CharField(
+        max_length=24,
+        choices=AddressDesignation.choices,
+        default=AddressDesignation.PRIMARY,
+    )
+    notes = models.CharField(max_length=255, blank=True, default="")
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="updated_bu_address_links",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["designation"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["business_unit", "designation"],
+                name="uq_bua_bu_address_designation",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.business_unit.code} [{self.designation}] -> {self.address.address_code}"
+
+    def clean(self):
+        if self.designation not in AddressDesignation.values:
+            raise ValidationError({"designation": "Invalid address designation."})
+        if self.business_unit_id and self.address_id:
+            if self.address.domain_id != self.business_unit.domain_id:
+                raise ValidationError(
+                    {"address": "Assigned address must belong to the same organization Domain."}
+                )
+            if not self.address.is_active:
+                raise ValidationError({"address": "Assigned address record is inactive."})
 
     def save(self, *args, **kwargs):
         self.clean()

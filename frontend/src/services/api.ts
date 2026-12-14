@@ -185,6 +185,8 @@ export interface BUABusinessUnitNode {
   code: string
   name: string
   description: string
+  lookup_code?: string
+  short_heading?: string
   group_type: BUAGroupType
   group_type_display: string
   is_live_environment: boolean
@@ -274,8 +276,11 @@ export interface BUAPermissions {
   can_switch_organization: boolean
   can_create_group: boolean
   can_amend_group: boolean
+  can_rename_group: boolean
   can_create_bu: boolean
   can_amend_bu: boolean
+  can_manage_bun: boolean
+  can_manage_addresses: boolean
   can_copy_bu: boolean
   can_change_status: boolean
   can_synchronize_bu: boolean
@@ -557,8 +562,101 @@ export interface BUADataAccessContext {
   active_locks: BUAOperationLock[]
 }
 
+export interface BUAPaymentTermsGroup {
+  id: string
+  domain_id: string
+  code: string
+  name: string
+  net_days: number
+  description: string
+  is_active: boolean
+}
+
+export interface BUAPaymentMethod {
+  id: string
+  domain_id: string
+  code: string
+  name: string
+  direction: 'PAYMENT' | 'RECEIPT' | 'BOTH'
+  direction_display: string
+  description: string
+  is_active: boolean
+}
+
+export interface BUAAddressRecord {
+  id: string
+  domain_id: string
+  address_code: string
+  description: string
+  contact_name: string
+  line_1: string
+  line_2: string
+  line_3: string
+  city: string
+  state_county: string
+  postal_code: string
+  country: string
+  telephone: string
+  alt_telephone: string
+  email: string
+  notes: string
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type BUAAddressDesignation =
+  | 'PRIMARY'
+  | 'REGISTERED'
+  | 'PHYSICAL'
+  | 'POSTAL'
+  | 'DEFAULT_INVOICE'
+
+export interface BUAAddressLink {
+  id: string
+  designation: BUAAddressDesignation
+  designation_display: string
+  address_id: string
+  address_code: string
+  address: BUAAddressRecord
+  notes: string
+}
+
+export interface BUANameAndAddresses {
+  business_unit_id: string
+  business_unit_code: string
+  name: string
+  description: string
+  lookup_code: string
+  short_heading: string
+  payment_terms_group_id: string | null
+  payment_terms_group_code: string | null
+  payment_terms_group_name: string | null
+  payment_terms_informational_note: string
+  email: string
+  invoice_address_id: string | null
+  invoice_address_code: string | null
+  invoice_address: BUAAddressRecord | null
+  web_url: string
+  preferred_payment_method_id: string | null
+  preferred_payment_method_code: string | null
+  payment_receipt_method_id: string | null
+  payment_receipt_method_code: string | null
+  address_links: BUAAddressLink[]
+}
+
+export interface BUANameAndAddressesResponse extends BUANameAndAddresses {
+  reference_options: {
+    addresses: BUAAddressRecord[]
+    payment_terms_groups: BUAPaymentTermsGroup[]
+    payment_methods: BUAPaymentMethod[]
+    address_designations: Array<{ value: BUAAddressDesignation; label: string }>
+  }
+}
+
 export interface BUASetupResponse {
   header: BUABusinessUnitDetail
+  name_and_addresses?: BUANameAndAddresses
   general_entries: BUAGeneralEntries
   value1: BUAValue1Config
   value2: BUAValue2Config
@@ -574,6 +672,10 @@ export interface BUASetupResponse {
     currency_codes: BUACurrencyCode[]
     accounts: BUAAccountReference[]
     data_access_groups: Array<{ id: string; code: string; name: string }>
+    addresses?: BUAAddressRecord[]
+    payment_terms_groups?: BUAPaymentTermsGroup[]
+    payment_methods?: BUAPaymentMethod[]
+    address_designations?: Array<{ value: BUAAddressDesignation; label: string }>
     archive_candidates: Array<{
       id: string
       code: string
@@ -861,4 +963,73 @@ export const buaAPI = {
     buId: string,
     payload: { action: 'configure' | 'check'; ssc_active?: boolean; simulate_reachable?: boolean; comment?: string },
   ) => apiClient.post<BUABusinessUnitDetail>(`/bua/business-units/${buId}/ssc/`, payload),
+
+  renameGroup: (groupId: string, payload: { new_name: string; comment?: string }) =>
+    apiClient.post<BUAGroupNode>(`/bua/groups/${groupId}/rename/`, payload),
+
+  getBuNameAndAddresses: (buId: string) =>
+    apiClient.get<BUANameAndAddressesResponse>(`/bua/business-units/${buId}/name-and-addresses/`),
+
+  updateBuNameAndAddresses: (
+    buId: string,
+    payload: {
+      bun?: {
+        name?: string
+        description?: string
+        lookup_code?: string
+        short_heading?: string
+        payment_terms_group_id?: string | null
+        email?: string
+        invoice_address_id?: string | null
+        invoice_address_code?: string | null
+        web_url?: string
+        preferred_payment_method_id?: string | null
+        payment_receipt_method_id?: string | null
+      }
+      address_links?: Array<{
+        designation: BUAAddressDesignation
+        address_id?: string | null
+        address_code?: string | null
+        notes?: string
+      }>
+      comment?: string
+    },
+  ) => apiClient.patch<BUANameAndAddressesResponse>(`/bua/business-units/${buId}/name-and-addresses/`, payload),
+
+  listAddresses: (params?: { organization_id?: string; search?: string; include_inactive?: boolean }) =>
+    apiClient.get<{ results: BUAAddressRecord[] }>('/bua/addresses/', { params }),
+
+  createAddress: (payload: Partial<BUAAddressRecord> & { organization_id?: string; address_code: string; description: string; comment?: string }) =>
+    apiClient.post<BUAAddressRecord>('/bua/addresses/', payload),
+
+  updateAddress: (addrId: string, payload: Partial<BUAAddressRecord> & { comment?: string }) =>
+    apiClient.patch<BUAAddressRecord>(`/bua/addresses/${addrId}/`, payload),
+
+  listPaymentTermsGroups: (organizationId?: string) =>
+    apiClient.get<{ results: BUAPaymentTermsGroup[] }>('/bua/payment-terms-groups/', {
+      params: organizationId ? { organization_id: organizationId } : undefined,
+    }),
+
+  createPaymentTermsGroup: (payload: {
+    organization_id?: string
+    code: string
+    name: string
+    net_days?: number
+    description?: string
+    comment?: string
+  }) => apiClient.post<BUAPaymentTermsGroup>('/bua/payment-terms-groups/', payload),
+
+  listPaymentMethods: (organizationId?: string) =>
+    apiClient.get<{ results: BUAPaymentMethod[] }>('/bua/payment-methods/', {
+      params: organizationId ? { organization_id: organizationId } : undefined,
+    }),
+
+  createPaymentMethod: (payload: {
+    organization_id?: string
+    code: string
+    name: string
+    direction: 'PAYMENT' | 'RECEIPT' | 'BOTH'
+    description?: string
+    comment?: string
+  }) => apiClient.post<BUAPaymentMethod>('/bua/payment-methods/', payload),
 }

@@ -50,8 +50,11 @@ def user_capability_map(user) -> dict[str, bool]:
         "can_switch_organization": role == Role.PLATFORM_ADMIN,
         "can_create_group": is_admin,
         "can_amend_group": is_admin,
+        "can_rename_group": is_admin,
         "can_create_bu": is_admin,
         "can_amend_bu": is_admin,
+        "can_manage_bun": is_admin,
+        "can_manage_addresses": is_admin,
         "can_copy_bu": is_admin,
         "can_change_status": is_admin,
         "can_synchronize_bu": is_admin,
@@ -93,7 +96,9 @@ def scope_business_units_for_user(user, domain=None):
     if role not in READ_ROLES:
         return BusinessUnit.objects.none()
 
-    qs = BusinessUnit.objects.select_related("domain", "domain__organization", "group", "data_access_group")
+    qs = BusinessUnit.objects.select_related(
+        "domain", "domain__organization", "group", "data_access_group", "bun_config"
+    )
     if domain is not None:
         qs = qs.filter(domain=domain)
 
