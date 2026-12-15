@@ -37,6 +37,12 @@ from .models import (
     PaymentMethodDirection,
     PaymentTermsGroup,
     SetupStatus,
+    SyncConflictItem,
+    SyncJob,
+    SyncObjectResult,
+    SyncObjectSummary,
+    SyncResolutionChoice,
+    SyncTargetMode,
     V1BalancingMode,
     V1PostRule,
     V2BalancingMode,
@@ -158,7 +164,7 @@ class BusinessUnitNodeSerializer(serializers.ModelSerializer):
             actions.append("take_offline")
         if caps.get("can_put_online") and obj.connection_status != ConnectionStatus.ONLINE:
             actions.append("put_online")
-        if caps.get("can_synchronize_bu") and obj.sync_required:
+        if caps.get("can_synchronize_bu"):
             actions.append("synchronize")
         if caps.get("can_generate_report"):
             actions.append("report")
@@ -263,6 +269,8 @@ class BusinessUnitGroupNodeSerializer(serializers.ModelSerializer):
             actions.append("take_offline")
         if caps.get("can_put_online") and obj.group_type == GroupType.LIVE:
             actions.append("put_online")
+        if caps.get("can_synchronize_bu"):
+            actions.append("synchronize")
         if caps.get("can_generate_report"):
             actions.append("report")
         return actions
@@ -1201,3 +1209,145 @@ class BUAOperationJobSerializer(serializers.ModelSerializer):
 
     def get_requested_by_email(self, obj) -> str:
         return obj.requested_by.email if obj.requested_by_id else "system"
+
+
+# ── Stage 3: Business Unit Synchronization Serializers ───────────────────────
+
+
+class SyncAnalyzeSerializer(serializers.Serializer):
+    entity_type = serializers.ChoiceField(choices=["BUSINESS_UNIT", "GROUP"])
+    entity_id = serializers.UUIDField()
+    target_mode = serializers.ChoiceField(
+        choices=SyncTargetMode.choices,
+        required=False,
+        default=SyncTargetMode.DOMAIN,
+    )
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class SyncResolveItemSerializer(serializers.Serializer):
+    resolution = serializers.ChoiceField(choices=SyncResolutionChoice.choices)
+    mapped_target_code = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    new_target_code = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class SyncBulkResolveSerializer(serializers.Serializer):
+    item_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        default=list,
+    )
+    filters = serializers.DictField(required=False, default=dict)
+    resolution = serializers.ChoiceField(choices=SyncResolutionChoice.choices)
+    mapped_target_code = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    dry_run = serializers.BooleanField(required=False, default=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class SyncExecuteSerializer(serializers.Serializer):
+    preview_only = serializers.BooleanField(required=False, default=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+def serialize_sync_summary(s: SyncObjectSummary) -> dict:
+    return {
+        "id": str(s.id),
+        "object_type": s.object_type,
+        "object_label": s.object_label,
+        "total": s.total_count,
+        "reserved": s.reserved_count,
+        "ignored": s.ignored_count,
+        "created_using_source": s.created_using_source_count,
+        "map_to_existing": s.map_to_existing_count,
+        "mapped_to_new_name": s.mapped_to_new_name_count,
+        "target_used": s.target_used_count,
+        "target_overwritten": s.target_overwritten_count,
+        "target_refreshed": s.target_refreshed_count,
+        "unresolved": s.unresolved_count,
+        "validation_result": s.validation_result,
+        "validation_result_display": s.get_validation_result_display(),
+        "validation_notes": s.validation_notes,
+    }
+
+
+def serialize_sync_conflict(c: SyncConflictItem) -> dict:
+    return {
+        "id": str(c.id),
+        "sync_job_id": str(c.sync_job_id),
+        "business_unit_id": str(c.business_unit_id) if c.business_unit_id else None,
+        "business_unit_code": c.business_unit_code,
+        "object_type": c.object_type,
+        "object_label": c.object_label,
+        "record_code": c.record_code,
+        "parent_record_code": c.parent_record_code,
+        "is_mandatory": c.is_mandatory,
+        "is_reserved": c.is_reserved,
+        "referenced_by_mandatory": c.referenced_by_mandatory,
+        "exists_in_target": c.exists_in_target,
+        "source_payload": c.source_payload,
+        "target_payload": c.target_payload,
+        "diff_fields": c.diff_fields,
+        "children_preview": c.children_preview,
+        "available_target_codes": c.available_target_codes,
+        "proposed_resolution": c.proposed_resolution,
+        "resolution": c.resolution,
+        "resolution_display": c.get_resolution_display(),
+        "mapped_target_code": c.mapped_target_code,
+        "new_target_code": c.new_target_code,
+        "validation_result": c.validation_result,
+        "validation_result_display": c.get_validation_result_display(),
+        "validation_message": c.validation_message,
+        "resolved_by_email": c.resolved_by.email if c.resolved_by_id else None,
+        "resolved_at": c.resolved_at.isoformat() if c.resolved_at else None,
+        "applied_at": c.applied_at.isoformat() if c.applied_at else None,
+    }
+
+
+def serialize_sync_job(job: SyncJob) -> dict:
+    summaries = [serialize_sync_summary(s) for s in job.object_summaries.all()]
+    any_failed = any(s["validation_result"] == SyncObjectResult.FAILED for s in summaries)
+    total_unresolved = sum(s["unresolved"] for s in summaries)
+    total_conflicts = job.conflict_items.count()
+    entity_code = (
+        job.source_bu.code
+        if job.source_bu_id
+        else (job.source_group.code if job.source_group_id else job.domain.code)
+    )
+    entity_name = (
+        job.source_bu.name
+        if job.source_bu_id
+        else (job.source_group.name if job.source_group_id else job.domain.name)
+    )
+    return {
+        "id": str(job.id),
+        "operation_job": BUAOperationJobSerializer(job.operation_job).data,
+        "domain_id": str(job.domain_id),
+        "domain_name": job.domain.name,
+        "entity_type": job.entity_type,
+        "entity_code": entity_code,
+        "entity_name": entity_name,
+        "source_group_id": str(job.source_group_id) if job.source_group_id else None,
+        "source_bu_id": str(job.source_bu_id) if job.source_bu_id else None,
+        "target_mode": job.target_mode,
+        "target_mode_display": job.get_target_mode_display(),
+        "sync_status": job.sync_status,
+        "sync_status_display": job.get_sync_status_display(),
+        "is_group_batch": job.is_group_batch,
+        "unit_results": job.unit_results_json,
+        "object_summaries": summaries,
+        "total_conflicts": total_conflicts,
+        "unresolved_count": total_unresolved,
+        "any_failed": any_failed,
+        "can_execute": (
+            job.sync_status == "READY_FOR_SYNCHRONIZATION"
+            and total_unresolved == 0
+            and not any_failed
+        ),
+        "validation_summary": job.validation_summary_json,
+        "completion_report": job.completion_report_json,
+        "created_by_email": job.created_by.email if job.created_by_id else None,
+        "created_at": job.created_at.isoformat(),
+        "updated_at": job.updated_at.isoformat(),
+        "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+    }

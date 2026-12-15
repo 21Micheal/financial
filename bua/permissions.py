@@ -62,6 +62,7 @@ def user_capability_map(user) -> dict[str, bool]:
         "can_put_online": is_admin,
         "can_force_disconnect": is_admin,
         "can_synchronize_bu": is_admin,
+        "can_resolve_sync": is_admin,
         "can_configure_ssc": is_admin,
         "can_view_jobs": role in READ_ROLES,
         "can_view_audit": role in {Role.PLATFORM_ADMIN, Role.ADMIN, Role.AUDITOR},

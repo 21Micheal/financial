@@ -91,6 +91,7 @@ class AuditEntityType(models.TextChoices):
     OPERATION_JOB = "OPERATION_JOB", "Operation Job"
     OPERATOR_PREFERENCE = "OPERATOR_PREFERENCE", "Operator Preference"
     SSC = "SSC", "SSC Control"
+    SYNCHRONIZATION = "SYNCHRONIZATION", "Synchronization"
 
 
 class OperationLockType(models.TextChoices):
@@ -179,7 +180,7 @@ class Domain(models.Model):
         super().save(*args, **kwargs)
 
     def build_snapshot(self) -> dict:
-        """Capture lightweight Domain reference snapshot for Packed Store groups."""
+        """Capture Domain reference snapshot for Packed Store groups & synchronization."""
         return {
             "domain_id": str(self.id),
             "domain_code": self.code,
@@ -189,6 +190,64 @@ class Domain(models.Model):
             "language_code": self.language_code,
             "language_description": self.language_description,
             "captured_at": timezone.now().isoformat(),
+            "currency_codes": [
+                {
+                    "code": c.code,
+                    "name": c.name,
+                    "decimal_places": c.decimal_places,
+                    "is_active": c.is_active,
+                }
+                for c in self.currency_codes.all().order_by("code")
+            ],
+            "financial_calendars": [
+                {
+                    "code": fc.code,
+                    "name": fc.name,
+                    "fiscal_year": fc.fiscal_year,
+                    "period_count": fc.period_count,
+                    "is_active": fc.is_active,
+                }
+                for fc in self.financial_calendars.all().order_by("-fiscal_year", "code")
+            ],
+            "data_access_groups": [
+                {
+                    "code": dag.code,
+                    "name": dag.name,
+                    "description": dag.description,
+                    "is_active": dag.is_active,
+                }
+                for dag in self.data_access_groups.all().order_by("code")
+            ],
+            "payment_terms_groups": [
+                {
+                    "code": ptg.code,
+                    "name": ptg.name,
+                    "description": ptg.description,
+                    "is_active": ptg.is_active,
+                }
+                for ptg in self.payment_terms_groups.all().order_by("code")
+            ],
+            "payment_methods": [
+                {
+                    "code": pm.code,
+                    "name": pm.name,
+                    "direction": pm.direction,
+                    "is_active": pm.is_active,
+                }
+                for pm in self.payment_methods.all().order_by("code")
+            ],
+            "addresses": [
+                {
+                    "code": addr.address_code,
+                    "address_code": addr.address_code,
+                    "description": addr.description,
+                    "city": addr.city,
+                    "country": addr.country,
+                    "email": addr.email,
+                    "is_active": addr.is_active,
+                }
+                for addr in self.addresses.all().order_by("address_code")[:200]
+            ],
         }
 
 
@@ -2254,3 +2313,226 @@ class OperatorPreference(models.Model):
     def save(self, *args, **kwargs):
         self.clean()
         super().save(*args, **kwargs)
+
+
+# ── Phase 6 Extension (Stage 3): Business Unit Synchronization Engine ────────
+
+
+class SyncStatus(models.TextChoices):
+    NOT_REQUIRED = "NOT_REQUIRED", "Not Required"
+    SYNCHRONIZATION_REQUIRED = "SYNCHRONIZATION_REQUIRED", "Synchronization Required"
+    READY_FOR_VALIDATION = "READY_FOR_VALIDATION", "Ready for Validation"
+    VALIDATION_IN_PROGRESS = "VALIDATION_IN_PROGRESS", "Validation in Progress"
+    READY_FOR_SYNCHRONIZATION = "READY_FOR_SYNCHRONIZATION", "Ready for Synchronization"
+    FAILED_VALIDATION = "FAILED_VALIDATION", "Failed Validation"
+    SYNCHRONIZING = "SYNCHRONIZING", "Synchronizing"
+    COMPLETED = "COMPLETED", "Completed"
+    FAILED_SYNCHRONIZATION = "FAILED_SYNCHRONIZATION", "Failed Synchronization"
+
+
+class SyncTargetMode(models.TextChoices):
+    DOMAIN = "DOMAIN", "Organization Domain"
+    PACKED_SNAPSHOT = "PACKED_SNAPSHOT", "Packed Store Snapshot"
+
+
+class SyncObjectResult(models.TextChoices):
+    PASSED = "PASSED", "Passed"
+    RESOLVED = "RESOLVED", "Resolved"
+    FAILED = "FAILED", "Failed"
+    VERIFICATION_REQUIRED = "VERIFICATION_REQUIRED", "Verification Required"
+
+
+class SyncResolutionChoice(models.TextChoices):
+    UNRESOLVED = "UNRESOLVED", "Unresolved"
+    USE_TARGET = "USE_TARGET", "Use Target (Overwrite Target with Source)"
+    USE_SOURCE = "USE_SOURCE", "Use Source (Retain Target Record)"
+    CREATE_NEW = "CREATE_NEW", "Create New"
+    CREATE_IN_TARGET = "CREATE_IN_TARGET", "Create in Target"
+    MAP_TO_EXISTING = "MAP_TO_EXISTING", "Map to Existing"
+    IGNORE = "IGNORE", "Ignore"
+
+
+class SyncJob(models.Model):
+    """Master-data reconciliation & reference-resolution job for a Business Unit or Group."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    operation_job = models.OneToOneField(
+        BUAOperationJob,
+        on_delete=models.CASCADE,
+        related_name="sync_job",
+    )
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="sync_jobs",
+    )
+    source_group = models.ForeignKey(
+        BusinessUnitGroup,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="sync_jobs",
+    )
+    source_bu = models.ForeignKey(
+        BusinessUnit,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="sync_jobs",
+    )
+    entity_type = models.CharField(max_length=20, default="BUSINESS_UNIT")
+    target_mode = models.CharField(
+        max_length=24,
+        choices=SyncTargetMode.choices,
+        default=SyncTargetMode.DOMAIN,
+    )
+    sync_status = models.CharField(
+        max_length=32,
+        choices=SyncStatus.choices,
+        default=SyncStatus.READY_FOR_VALIDATION,
+        db_index=True,
+    )
+    is_group_batch = models.BooleanField(default=False)
+    unit_results_json = models.JSONField(default=list, blank=True)
+    validation_summary_json = models.JSONField(default=dict, blank=True)
+    completion_report_json = models.JSONField(default=dict, blank=True)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="sync_jobs",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["domain", "sync_status"]),
+            models.Index(fields=["source_group", "sync_status"]),
+            models.Index(fields=["source_bu", "sync_status"]),
+        ]
+
+    def __str__(self):
+        target = self.source_bu.code if self.source_bu_id else (self.source_group.code if self.source_group_id else self.domain.code)
+        return f"SyncJob({target}) [{self.sync_status}]"
+
+
+class SyncObjectSummary(models.Model):
+    """Per-object calculated counts and validation outcome for a Synchronization Job."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    sync_job = models.ForeignKey(
+        SyncJob,
+        on_delete=models.CASCADE,
+        related_name="object_summaries",
+    )
+    object_type = models.CharField(max_length=48)
+    object_label = models.CharField(max_length=100)
+
+    total_count = models.PositiveIntegerField(default=0)
+    reserved_count = models.PositiveIntegerField(default=0)
+    ignored_count = models.PositiveIntegerField(default=0)
+    created_using_source_count = models.PositiveIntegerField(default=0)
+    map_to_existing_count = models.PositiveIntegerField(default=0)
+    mapped_to_new_name_count = models.PositiveIntegerField(default=0)
+    target_used_count = models.PositiveIntegerField(default=0)
+    target_overwritten_count = models.PositiveIntegerField(default=0)
+    target_refreshed_count = models.PositiveIntegerField(default=0)
+    unresolved_count = models.PositiveIntegerField(default=0)
+
+    validation_result = models.CharField(
+        max_length=32,
+        choices=SyncObjectResult.choices,
+        default=SyncObjectResult.VERIFICATION_REQUIRED,
+    )
+    validation_notes = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["object_label", "object_type"]
+        constraints = [
+            models.UniqueConstraint(fields=["sync_job", "object_type"], name="uq_bua_sync_summary_job_obj"),
+        ]
+
+    def __str__(self):
+        return f"{self.object_label} ({self.validation_result})"
+
+
+class SyncConflictItem(models.Model):
+    """Field-level difference and reference-resolution record within a Synchronization Job."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    sync_job = models.ForeignKey(
+        SyncJob,
+        on_delete=models.CASCADE,
+        related_name="conflict_items",
+    )
+    business_unit = models.ForeignKey(
+        BusinessUnit,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="sync_conflict_items",
+    )
+    business_unit_code = models.CharField(max_length=10, blank=True, default="")
+    object_type = models.CharField(max_length=48, db_index=True)
+    object_label = models.CharField(max_length=100)
+    record_code = models.CharField(max_length=64, db_index=True)
+    parent_record_code = models.CharField(max_length=64, blank=True, default="")
+
+    is_mandatory = models.BooleanField(default=False)
+    is_reserved = models.BooleanField(default=False)
+    referenced_by_mandatory = models.BooleanField(default=False)
+    exists_in_target = models.BooleanField(default=False)
+
+    source_payload = models.JSONField(default=dict, blank=True)
+    target_payload = models.JSONField(default=dict, blank=True)
+    diff_fields = models.JSONField(default=list, blank=True)
+    children_preview = models.JSONField(default=list, blank=True)
+    available_target_codes = models.JSONField(default=list, blank=True)
+
+    proposed_resolution = models.CharField(
+        max_length=24,
+        choices=SyncResolutionChoice.choices,
+        default=SyncResolutionChoice.UNRESOLVED,
+    )
+    resolution = models.CharField(
+        max_length=24,
+        choices=SyncResolutionChoice.choices,
+        default=SyncResolutionChoice.UNRESOLVED,
+        db_index=True,
+    )
+    mapped_target_code = models.CharField(max_length=64, blank=True, default="")
+    new_target_code = models.CharField(max_length=64, blank=True, default="")
+
+    validation_result = models.CharField(
+        max_length=32,
+        choices=SyncObjectResult.choices,
+        default=SyncObjectResult.VERIFICATION_REQUIRED,
+        db_index=True,
+    )
+    validation_message = models.CharField(max_length=255, blank=True, default="")
+
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="resolved_sync_items",
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["object_type", "business_unit_code", "record_code"]
+        indexes = [
+            models.Index(fields=["sync_job", "object_type", "resolution"]),
+            models.Index(fields=["sync_job", "validation_result"]),
+        ]
+
+    def __str__(self):
+        return f"{self.object_type}:{self.record_code} [{self.resolution}]"

@@ -35,6 +35,7 @@ import { BusinessUnitCreateModal } from "../components/bua/BusinessUnitCreateMod
 import { BusinessUnitCopyModal } from "../components/bua/BusinessUnitCopyModal";
 import { BusinessUnitMoveModal } from "../components/bua/BusinessUnitMoveModal";
 import { AddressMasterModal } from "../components/bua/AddressMasterModal";
+import { SyncWorkflowModal } from "../components/bua/SyncWorkflowModal";
 import { useAuthStore } from "../store/authStore";
 import {
   buaAPI,
@@ -208,6 +209,13 @@ export default function BusinessUnitAdminPage() {
   const [moveBuTarget, setMoveBuTarget] = useState<{
     unit: BUABusinessUnitNode;
     groups: BUAGroupNode[];
+  } | null>(null);
+  const [syncTarget, setSyncTarget] = useState<{
+    entityType: "GROUP" | "BUSINESS_UNIT";
+    id: string;
+    code: string;
+    name: string;
+    groupType?: string;
   } | null>(null);
   const [sessionContext, setSessionContext] = useState<BUASessionContext | null>(null);
   const [domainAddressesModal, setDomainAddressesModal] = useState<{
@@ -613,6 +621,31 @@ export default function BusinessUnitAdminPage() {
             title="Change connection status"
           >
             Status
+          </button>
+        )}
+
+        {allowed.has("synchronize") && row.entity_type !== "DOMAIN" && (
+          <button
+            type="button"
+            onClick={() =>
+              setSyncTarget({
+                entityType: row.entity_type as "GROUP" | "BUSINESS_UNIT",
+                id: row.id,
+                code: row.business_unit_code,
+                name: row.name,
+                groupType: row.group_type,
+              })
+            }
+            className={clsx(
+              "inline-flex items-center gap-1 border px-2.5 py-1 text-[11px] font-medium",
+              row.synchronisation_required
+                ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                : "border-[#C8CDD2] bg-white text-[#1F1F1F] hover:bg-[#F6F8FC]",
+            )}
+            title="Synchronize with Domain"
+          >
+            <RefreshCw className="h-3 w-3" />
+            <span>Sync</span>
           </button>
         )}
 
@@ -1402,6 +1435,18 @@ export default function BusinessUnitAdminPage() {
           }}
         />
       )}
+
+      {/* Synchronization Engine Modal */}
+      <SyncWorkflowModal
+        open={Boolean(syncTarget)}
+        target={syncTarget}
+        onClose={() => setSyncTarget(null)}
+        onSuccess={(msg) => {
+          pushToast(msg, "success");
+          void fetchDashboard();
+        }}
+        onError={(msg) => pushToast(msg, "error")}
+      />
 
       {/* Contextual Action Info Modal (Phase 8 Report placeholder) */}
       {actionModal && (

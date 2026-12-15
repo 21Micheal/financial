@@ -288,6 +288,7 @@ export interface BUAPermissions {
   can_put_online: boolean
   can_force_disconnect: boolean
   can_synchronize_bu: boolean
+  can_resolve_sync?: boolean
   can_configure_ssc: boolean
   can_view_jobs: boolean
   can_view_audit: boolean
@@ -1259,4 +1260,228 @@ export const buaAPI = {
     }),
 
   getJob: (jobId: string) => apiClient.get<BUAOperationJob>(`/bua/jobs/${jobId}/`),
+
+  listSyncJobs: (params?: { organization_id?: string; entity_type?: string; entity_id?: string }) =>
+    apiClient.get<{ jobs: BUASyncJob[] }>('/bua/sync/jobs/', { params }),
+
+  analyzeSync: (payload: {
+    entity_type: 'BUSINESS_UNIT' | 'GROUP'
+    entity_id: string
+    target_mode?: 'DOMAIN' | 'PACKED_SNAPSHOT'
+    comment?: string
+  }) => apiClient.post<BUASyncJob>('/bua/sync/analyze/', payload),
+
+  getSyncJob: (jobId: string) => apiClient.get<BUASyncJob>(`/bua/sync/jobs/${jobId}/`),
+
+  validateSyncJob: (jobId: string, comment = '') =>
+    apiClient.post<BUASyncJob>(`/bua/sync/jobs/${jobId}/validate/`, { comment }),
+
+  listSyncConflicts: (
+    jobId: string,
+    params?: {
+      object_type?: string
+      is_mandatory?: string
+      resolution?: string
+      validation_result?: string
+      search?: string
+    },
+  ) =>
+    apiClient.get<{ sync_job_id: string; count: number; items: BUASyncConflictItem[] }>(
+      `/bua/sync/jobs/${jobId}/conflicts/`,
+      { params },
+    ),
+
+  resolveSyncConflict: (
+    jobId: string,
+    itemId: string,
+    payload: {
+      resolution: BUASyncResolution
+      mapped_target_code?: string
+      new_target_code?: string
+      comment?: string
+    },
+  ) =>
+    apiClient.post<{ item: BUASyncConflictItem; job: BUASyncJob }>(
+      `/bua/sync/jobs/${jobId}/conflicts/${itemId}/resolve/`,
+      payload,
+    ),
+
+  bulkResolveSyncConflicts: (
+    jobId: string,
+    payload: {
+      item_ids?: string[]
+      filters?: {
+        object_type?: string
+        is_mandatory?: string
+        resolution?: string
+        validation_result?: string
+      }
+      resolution: BUASyncResolution
+      mapped_target_code?: string
+      dry_run?: boolean
+      comment?: string
+    },
+  ) =>
+    apiClient.post<{
+      dry_run: boolean
+      total_matched: number
+      eligible_count: number
+      rejected_count: number
+      items: Array<{
+        id: string
+        object_type: string
+        business_unit_code: string
+        record_code: string
+        eligible: boolean
+        validation_result: BUASyncObjectResult
+        validation_message: string
+      }>
+      job: BUASyncJob
+    }>(`/bua/sync/jobs/${jobId}/conflicts/bulk-resolve/`, payload),
+
+  executeSyncJob: (jobId: string, payload?: { preview_only?: boolean; comment?: string }) =>
+    apiClient.post<{
+      preview_only?: boolean
+      idempotent_replay?: boolean
+      sync_status: BUASyncStatus
+      can_execute?: boolean
+      unresolved_count?: number
+      failed_count?: number
+      planned_actions?: Array<{
+        id: string
+        object_type: string
+        business_unit_code: string
+        record_code: string
+        resolution: BUASyncResolution
+        mapped_target_code: string
+        new_target_code: string
+      }>
+      completion_report?: Record<string, unknown>
+      job: BUASyncJob
+    }>(`/bua/sync/jobs/${jobId}/execute/`, payload || {}),
+}
+
+export type BUASyncStatus =
+  | 'NOT_REQUIRED'
+  | 'SYNCHRONIZATION_REQUIRED'
+  | 'READY_FOR_VALIDATION'
+  | 'VALIDATION_IN_PROGRESS'
+  | 'READY_FOR_SYNCHRONIZATION'
+  | 'FAILED_VALIDATION'
+  | 'SYNCHRONIZING'
+  | 'COMPLETED'
+  | 'FAILED_SYNCHRONIZATION'
+
+export type BUASyncObjectResult = 'PASSED' | 'RESOLVED' | 'FAILED' | 'VERIFICATION_REQUIRED'
+
+export type BUASyncResolution =
+  | 'UNRESOLVED'
+  | 'USE_TARGET'
+  | 'USE_SOURCE'
+  | 'CREATE_NEW'
+  | 'CREATE_IN_TARGET'
+  | 'MAP_TO_EXISTING'
+  | 'IGNORE'
+
+export interface BUASyncObjectSummary {
+  id: string
+  object_type: string
+  object_label: string
+  total: number
+  reserved: number
+  ignored: number
+  created_using_source: number
+  map_to_existing: number
+  mapped_to_new_name: number
+  target_used: number
+  target_overwritten: number
+  target_refreshed: number
+  unresolved: number
+  validation_result: BUASyncObjectResult
+  validation_result_display: string
+  validation_notes: string
+}
+
+export interface BUASyncConflictItem {
+  id: string
+  sync_job_id: string
+  business_unit_id: string | null
+  business_unit_code: string
+  object_type: string
+  object_label: string
+  record_code: string
+  parent_record_code: string
+  is_mandatory: boolean
+  is_reserved: boolean
+  referenced_by_mandatory: boolean
+  exists_in_target: boolean
+  source_payload: Record<string, unknown>
+  target_payload: Record<string, unknown>
+  diff_fields: Array<{ field: string; source: unknown; target: unknown }>
+  children_preview: Array<Record<string, unknown>>
+  available_target_codes: string[]
+  proposed_resolution: BUASyncResolution
+  resolution: BUASyncResolution
+  resolution_display: string
+  mapped_target_code: string
+  new_target_code: string
+  validation_result: BUASyncObjectResult
+  validation_result_display: string
+  validation_message: string
+  resolved_by_email: string | null
+  resolved_at: string | null
+  applied_at: string | null
+}
+
+export interface BUASyncJob {
+  id: string
+  operation_job: BUAOperationJob
+  domain_id: string
+  domain_name: string
+  entity_type: 'BUSINESS_UNIT' | 'GROUP'
+  entity_code: string
+  entity_name: string
+  source_group_id: string | null
+  source_bu_id: string | null
+  target_mode: 'DOMAIN' | 'PACKED_SNAPSHOT'
+  target_mode_display: string
+  sync_status: BUASyncStatus
+  sync_status_display: string
+  is_group_batch: boolean
+  unit_results: Array<{
+    id: string
+    code: string
+    name: string
+    sync_required: boolean
+    conflict_count?: number
+    unresolved_count?: number
+    failed_count?: number
+    ready?: boolean
+    synchronized?: boolean
+  }>
+  object_summaries: BUASyncObjectSummary[]
+  total_conflicts: number
+  unresolved_count: number
+  any_failed: boolean
+  can_execute: boolean
+  validation_summary: Record<string, unknown>
+  completion_report: {
+    sync_job_id?: string
+    completed_at?: string
+    target_mode?: string
+    actions_applied_count?: number
+    units_synchronized?: Array<{ code: string; name: string; synchronized: boolean }>
+    applied_actions?: Array<{
+      object_type: string
+      record_code: string
+      business_unit_code: string
+      resolution: string
+      action: string
+      code: string
+    }>
+  }
+  created_by_email: string | null
+  created_at: string
+  updated_at: string
+  completed_at: string | null
 }

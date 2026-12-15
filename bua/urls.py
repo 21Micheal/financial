@@ -49,6 +49,16 @@ from .views_lifecycle import (
     EntityTakeOfflineView,
     OperatorSessionContextView,
 )
+from .views_sync import (
+    SyncAnalyzeView,
+    SyncConflictBulkResolveView,
+    SyncConflictListView,
+    SyncConflictResolveView,
+    SyncJobDetailView,
+    SyncJobExecuteView,
+    SyncJobListView,
+    SyncJobValidateView,
+)
 
 urlpatterns = [
     path("dashboard/", BUADashboardView.as_view(), name="bua-dashboard"),
@@ -139,5 +149,21 @@ urlpatterns = [
     ),
     path("jobs/", BUAOperationJobListView.as_view(), name="bua-job-list"),
     path("jobs/<uuid:job_id>/", BUAOperationJobDetailView.as_view(), name="bua-job-detail"),
+    path("sync/jobs/", SyncJobListView.as_view(), name="bua-sync-job-list"),
+    path("sync/analyze/", SyncAnalyzeView.as_view(), name="bua-sync-analyze"),
+    path("sync/jobs/<uuid:job_id>/", SyncJobDetailView.as_view(), name="bua-sync-job-detail"),
+    path("sync/jobs/<uuid:job_id>/validate/", SyncJobValidateView.as_view(), name="bua-sync-job-validate"),
+    path("sync/jobs/<uuid:job_id>/conflicts/", SyncConflictListView.as_view(), name="bua-sync-conflicts"),
+    path(
+        "sync/jobs/<uuid:job_id>/conflicts/<uuid:item_id>/resolve/",
+        SyncConflictResolveView.as_view(),
+        name="bua-sync-conflict-resolve",
+    ),
+    path(
+        "sync/jobs/<uuid:job_id>/conflicts/bulk-resolve/",
+        SyncConflictBulkResolveView.as_view(),
+        name="bua-sync-conflict-bulk-resolve",
+    ),
+    path("sync/jobs/<uuid:job_id>/execute/", SyncJobExecuteView.as_view(), name="bua-sync-execute"),
     path("audit-logs/", BUAAuditLogListView.as_view(), name="bua-audit-logs"),
 ]
