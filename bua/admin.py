@@ -4,11 +4,13 @@ from .models import (
     AccountReference,
     AddressRecord,
     BUAAuditLog,
+    BUAOperationJob,
     BusinessUnit,
     BusinessUnitAddressLink,
     BusinessUnitConfig,
     BusinessUnitGroup,
     BusinessUnitNameConfig,
+    BusinessUnitOperationLock,
     BusinessUnitUserAccess,
     CurrencyCode,
     CurrencyDailyRate,
@@ -17,6 +19,7 @@ from .models import (
     DataAccessGroupMember,
     Domain,
     FinancialCalendar,
+    OperatorPreference,
     OperatorSession,
     PaymentMethod,
     PaymentTermsGroup,
@@ -65,6 +68,9 @@ admin.site.register(PaymentMethod)
 admin.site.register(AddressRecord)
 admin.site.register(BusinessUnitNameConfig)
 admin.site.register(BusinessUnitAddressLink)
+admin.site.register(BusinessUnitOperationLock)
+admin.site.register(BUAOperationJob)
+admin.site.register(OperatorPreference)
 
 
 @admin.register(OperatorSession)

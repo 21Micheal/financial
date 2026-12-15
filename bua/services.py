@@ -121,6 +121,13 @@ def record_bua_audit(
     result: str = AuditResult.SUCCESS,
     request=None,
     central_event: str | None = None,
+    group_code_snapshot: str = "",
+    target_group_code: str = "",
+    target_bu_code: str = "",
+    source_environment: str = "",
+    target_environment: str = "",
+    post_action_status: str = "",
+    operation_job_id=None,
 ) -> BUAAuditLog:
     """Create an immutable BUA audit record and optionally mirror to central AuditLog."""
     if organization is None and domain is not None:
@@ -149,6 +156,13 @@ def record_bua_audit(
         comment=comment or "",
         result=result,
         is_cross_organization=is_cross_org,
+        group_code_snapshot=(group_code_snapshot or "")[:32],
+        target_group_code=(target_group_code or "")[:32],
+        target_bu_code=(target_bu_code or "")[:3],
+        source_environment=(source_environment or "")[:80],
+        target_environment=(target_environment or "")[:80],
+        post_action_status=(post_action_status or "")[:24],
+        operation_job_id=operation_job_id,
         ip_address=ip_address,
         user_agent=user_agent,
     )
@@ -234,6 +248,9 @@ def _finalize_drained_going_offline(
             last_heartbeat_at__gte=cutoff,
         ).exists()
         if not has_active:
+            from .services_lifecycle import SSCDisconnectAdapter
+
+            SSCDisconnectAdapter().suspend(bu, actor=None, comment=reason)
             bu.connection_status = ConnectionStatus.OFFLINE
             bu.last_action_code = "AUTO_OFFLINE"
             bu.last_action_at = now
@@ -381,6 +398,18 @@ def heartbeat_operator_session(
             raise PermissionDenied("You are not authorized to connect to this business unit.")
 
         group = business_unit.group
+        existing = OperatorSession.objects.filter(
+            user=user,
+            business_unit=business_unit,
+            session_key=session_key,
+            is_active=True,
+        ).first()
+        if existing and business_unit.connection_status == ConnectionStatus.GOING_OFFLINE and group.connection_status != ConnectionStatus.OFFLINE:
+            # Allow existing session to poll while draining so it can display disconnection warning & finish cleanly
+            existing.last_heartbeat_at = timezone.now()
+            existing.save(update_fields=["last_heartbeat_at"])
+            return existing
+
         if group.connection_status != ConnectionStatus.ONLINE:
             raise ConnectionBlockedError(
                 f"Business unit group '{group.name}' is {group.get_connection_status_display()} and rejects new connections."
@@ -390,12 +419,6 @@ def heartbeat_operator_session(
                 f"Business unit '{business_unit.code}' is {business_unit.get_connection_status_display()} and rejects new connections."
             )
 
-        existing = OperatorSession.objects.filter(
-            user=user,
-            business_unit=business_unit,
-            session_key=session_key,
-            is_active=True,
-        ).first()
         if existing:
             existing.last_heartbeat_at = timezone.now()
             existing.save(update_fields=["last_heartbeat_at"])
@@ -480,6 +503,10 @@ def transition_connection_status(
         raise ValidationError({"status": f"Invalid status '{target_status}'."})
 
     if entity_type == AuditEntityType.DOMAIN:
+        if target_status != ConnectionStatus.ONLINE:
+            raise ValidationError(
+                {"status": "Domain is the root shared environment and cannot be taken Offline or Going Offline."}
+            )
         domain = entity
         entity_code = entity.code
         active_qs = OperatorSession.objects.filter(domain=entity, is_active=True)

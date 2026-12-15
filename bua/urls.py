@@ -39,6 +39,16 @@ from .views_identity import (
     PaymentTermsGroupDetailView,
     PaymentTermsGroupListCreateView,
 )
+from .views_lifecycle import (
+    BUAOperationJobDetailView,
+    BUAOperationJobListView,
+    BusinessUnitMoveValidateView,
+    BusinessUnitMoveView,
+    EntityPutOnlineView,
+    EntityTakeOfflinePreflightView,
+    EntityTakeOfflineView,
+    OperatorSessionContextView,
+)
 
 urlpatterns = [
     path("dashboard/", BUADashboardView.as_view(), name="bua-dashboard"),
@@ -52,6 +62,16 @@ urlpatterns = [
         "business-units/<uuid:bu_id>/name-and-addresses/",
         BusinessUnitNameAndAddressesView.as_view(),
         name="bua-bu-name-and-addresses",
+    ),
+    path(
+        "business-units/<uuid:bu_id>/move/validate/",
+        BusinessUnitMoveValidateView.as_view(),
+        name="bua-bu-move-validate",
+    ),
+    path(
+        "business-units/<uuid:bu_id>/move/",
+        BusinessUnitMoveView.as_view(),
+        name="bua-bu-move",
     ),
     path("business-units/<uuid:bu_id>/setup/", BusinessUnitSetupView.as_view(), name="bua-business-unit-setup"),
     path(
@@ -96,10 +116,28 @@ urlpatterns = [
     path("currencies/balance-preview/", JournalBalancePreviewView.as_view(), name="bua-balance-preview"),
     path("sessions/heartbeat/", SessionHeartbeatView.as_view(), name="bua-session-heartbeat"),
     path("sessions/disconnect/", SessionDisconnectView.as_view(), name="bua-session-disconnect"),
+    path("sessions/context/", OperatorSessionContextView.as_view(), name="bua-session-context"),
     path(
         "entities/<str:entity_type>/<uuid:entity_id>/status/",
         EntityStatusTransitionView.as_view(),
         name="bua-entity-status",
     ),
+    path(
+        "entities/<str:entity_type>/<uuid:entity_id>/disconnect-preflight/",
+        EntityTakeOfflinePreflightView.as_view(),
+        name="bua-entity-disconnect-preflight",
+    ),
+    path(
+        "entities/<str:entity_type>/<uuid:entity_id>/take-offline/",
+        EntityTakeOfflineView.as_view(),
+        name="bua-entity-take-offline",
+    ),
+    path(
+        "entities/<str:entity_type>/<uuid:entity_id>/put-online/",
+        EntityPutOnlineView.as_view(),
+        name="bua-entity-put-online",
+    ),
+    path("jobs/", BUAOperationJobListView.as_view(), name="bua-job-list"),
+    path("jobs/<uuid:job_id>/", BUAOperationJobDetailView.as_view(), name="bua-job-detail"),
     path("audit-logs/", BUAAuditLogListView.as_view(), name="bua-audit-logs"),
 ]

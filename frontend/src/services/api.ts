@@ -282,9 +282,14 @@ export interface BUAPermissions {
   can_manage_bun: boolean
   can_manage_addresses: boolean
   can_copy_bu: boolean
+  can_move_bu: boolean
   can_change_status: boolean
+  can_take_offline: boolean
+  can_put_online: boolean
+  can_force_disconnect: boolean
   can_synchronize_bu: boolean
   can_configure_ssc: boolean
+  can_view_jobs: boolean
   can_view_audit: boolean
   can_generate_report: boolean
   is_read_only: boolean
@@ -686,6 +691,144 @@ export interface BUASetupResponse {
   }
 }
 
+export interface BUAMoveGroupSummary {
+  id: string
+  code: string
+  name: string
+  group_type: BUAGroupType
+  group_type_display: string
+  current_unit_count?: number
+  max_business_units?: number
+}
+
+export interface BUAMoveValidationResult {
+  eligible: boolean
+  blocking_reasons: string[]
+  warnings: string[]
+  source_group: BUAMoveGroupSummary
+  destination_group: BUAMoveGroupSummary | null
+}
+
+export interface BUADisconnectPreflight {
+  entity_type: 'GROUP' | 'BUSINESS_UNIT'
+  entity_id: string
+  entity_code: string
+  entity_name: string
+  current_status: BUAConnectionStatus
+  can_take_offline: boolean
+  blocking_reasons?: string[]
+  active_operators_count: number
+  active_sessions: Array<{
+    id: string
+    user_id: string
+    user_email: string
+    session_scope: string
+    business_unit_code: string | null
+    last_heartbeat_at: string
+    idle_seconds: number
+  }>
+  active_locks: Array<{
+    id: string
+    operation_type: string
+    business_unit_code?: string | null
+    notes: string
+  }>
+  integrations: Array<{
+    integration: string
+    label: string
+    configured: boolean
+    connectivity_status: BUAConnectivityStatus
+    will_suspend: boolean
+  }>
+  group_units_breakdown?: Array<{
+    id: string
+    code: string
+    name: string
+    status: BUAConnectionStatus
+    status_display: string
+    active_operators: number
+    active_locks: string[]
+    ssc_status: BUAConnectivityStatus
+    eligibility: string
+  }>
+}
+
+export interface BUAPutOnlineCheck {
+  entity_type: 'GROUP' | 'BUSINESS_UNIT'
+  entity_id: string
+  code: string
+  name: string
+  group_type?: BUAGroupType
+  eligible?: boolean
+  reasons?: string[]
+  units?: Array<{
+    id: string
+    code: string
+    name: string
+    status: BUAConnectionStatus
+    eligible: boolean
+    reasons: string[]
+  }>
+}
+
+export interface BUAOperationJob {
+  id: string
+  operation_type: string
+  operation_type_display: string
+  organization_id: string
+  domain_id: string | null
+  group_id: string | null
+  business_unit_id: string | null
+  entity_type_snapshot: string
+  entity_code_snapshot: string
+  entity_name_snapshot: string
+  status: string
+  status_display: string
+  stage: string
+  progress_percent: number
+  records_total: number
+  records_processed: number
+  records_succeeded: number
+  records_excluded: number
+  records_failed: number
+  warnings_json: string[]
+  result_summary_json: Record<string, unknown>
+  error_details: string
+  comment: string
+  requested_by_email: string
+  started_at: string | null
+  completed_at: string | null
+  created_at: string
+}
+
+export interface BUASessionContext {
+  domain_id: string
+  domain_name: string
+  default_business_unit: {
+    id: string
+    code: string
+    name: string
+    status: BUAConnectionStatus
+    group_name: string
+    usable: boolean
+  } | null
+  default_usable: boolean
+  fallback_required: boolean
+  fallback_reason: string
+  available_online_units: Array<{
+    id: string
+    code: string
+    name: string
+    group_name: string
+    read_only: boolean
+  }>
+  all_units_offline: boolean
+  all_online_unready?: boolean
+  can_enter_operations: boolean
+  can_continue_in_bua: boolean
+  banner_message: string
+}
+
 export const buaAPI = {
   getDashboard: (params?: {
     organization_id?: string
@@ -1032,4 +1175,88 @@ export const buaAPI = {
     description?: string
     comment?: string
   }) => apiClient.post<BUAPaymentMethod>('/bua/payment-methods/', payload),
+
+  validateMoveBu: (buId: string, destinationGroupId?: string) =>
+    apiClient.post<BUAMoveValidationResult>(`/bua/business-units/${buId}/move/validate/`, {
+      destination_group_id: destinationGroupId || null,
+    }),
+
+  moveBu: (buId: string, payload: { destination_group_id: string; comment?: string }) =>
+    apiClient.post<{ business_unit: BUABusinessUnitDetail; job: BUAOperationJob }>(
+      `/bua/business-units/${buId}/move/`,
+      payload,
+    ),
+
+  getDisconnectPreflight: (entityType: 'GROUP' | 'BUSINESS_UNIT', entityId: string) =>
+    apiClient.get<BUADisconnectPreflight>(
+      `/bua/entities/${entityType}/${entityId}/disconnect-preflight/`,
+    ),
+
+  takeOffline: (
+    entityType: 'GROUP' | 'BUSINESS_UNIT',
+    entityId: string,
+    payload: {
+      mode?: 'auto' | 'drain'
+      force_disconnect?: boolean
+      suspend_integrations?: boolean
+      comment?: string
+    },
+  ) =>
+    apiClient.post<{
+      entity_status: BUAConnectionStatus
+      job_id: string
+      succeeded_count?: number
+      failed_count?: number
+      unit_results: Array<{
+        id: string
+        code: string
+        name: string
+        outcome: string
+        status: BUAConnectionStatus
+        reason: string
+      }>
+    }>(`/bua/entities/${entityType}/${entityId}/take-offline/`, payload),
+
+  checkPutOnline: (entityType: 'GROUP' | 'BUSINESS_UNIT', entityId: string) =>
+    apiClient.get<BUAPutOnlineCheck>(`/bua/entities/${entityType}/${entityId}/put-online/`),
+
+  putOnline: (
+    entityType: 'GROUP' | 'BUSINESS_UNIT',
+    entityId: string,
+    payload: { business_unit_ids?: string[]; comment?: string },
+  ) =>
+    apiClient.post<{
+      entity_status: BUAConnectionStatus
+      job_id: string
+      succeeded_count?: number
+      blocked_count?: number
+      unit_results: Array<{
+        id: string
+        code: string
+        name: string
+        outcome: string
+        status: BUAConnectionStatus
+        reasons: string[]
+      }>
+    }>(`/bua/entities/${entityType}/${entityId}/put-online/`, payload),
+
+  getSessionContext: (organizationId?: string) =>
+    apiClient.get<BUASessionContext>('/bua/sessions/context/', {
+      params: organizationId ? { organization_id: organizationId } : undefined,
+    }),
+
+  setDefaultBusinessUnit: (payload: {
+    organization_id?: string
+    default_business_unit_id: string | null
+  }) => apiClient.patch<BUASessionContext>('/bua/sessions/context/', payload),
+
+  listJobs: (organizationId?: string, operationType?: string) =>
+    apiClient.get<{ results: BUAOperationJob[] }>('/bua/jobs/', {
+      params: {
+        ...(organizationId ? { organization_id: organizationId } : {}),
+        ...(operationType ? { operation_type: operationType } : {}),
+      },
+    }),
+
+  getJob: (jobId: string) => apiClient.get<BUAOperationJob>(`/bua/jobs/${jobId}/`),
 }

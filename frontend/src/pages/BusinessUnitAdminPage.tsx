@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Activity,
   ArrowLeft,
+  ArrowRightLeft,
   Building2,
   ChevronRight,
   Columns3,
@@ -32,6 +33,7 @@ import {
 import { GroupFormModal } from "../components/bua/GroupFormModal";
 import { BusinessUnitCreateModal } from "../components/bua/BusinessUnitCreateModal";
 import { BusinessUnitCopyModal } from "../components/bua/BusinessUnitCopyModal";
+import { BusinessUnitMoveModal } from "../components/bua/BusinessUnitMoveModal";
 import { AddressMasterModal } from "../components/bua/AddressMasterModal";
 import { useAuthStore } from "../store/authStore";
 import {
@@ -45,6 +47,7 @@ import {
   type BUADomainNode,
   type BUAGroupNode,
   type BUAGroupType,
+  type BUASessionContext,
 } from "../services/api";
 
 type ViewLevel = "domains" | "groups" | "units";
@@ -202,6 +205,11 @@ export default function BusinessUnitAdminPage() {
     groups: BUAGroupNode[];
     units: BUABusinessUnitNode[];
   }>({ open: false, groups: [], units: [] });
+  const [moveBuTarget, setMoveBuTarget] = useState<{
+    unit: BUABusinessUnitNode;
+    groups: BUAGroupNode[];
+  } | null>(null);
+  const [sessionContext, setSessionContext] = useState<BUASessionContext | null>(null);
   const [domainAddressesModal, setDomainAddressesModal] = useState<{
     open: boolean;
     addresses: BUAAddressRecord[];
@@ -227,6 +235,12 @@ export default function BusinessUnitAdminPage() {
       setDashboard(data);
       if (!selectedOrgId && data.selected_organization_id) {
         setSelectedOrgId(data.selected_organization_id);
+      }
+      try {
+        const ctxResp = await buaAPI.getSessionContext(selectedOrgId || data.selected_organization_id);
+        setSessionContext(ctxResp.data);
+      } catch {
+        setSessionContext(null);
       }
     } catch (err: any) {
       if (err.response?.status === 401) {
@@ -344,6 +358,16 @@ export default function BusinessUnitAdminPage() {
       entityLabel,
       phaseNote,
     });
+  };
+
+  const openMoveBusinessUnitModal = async (unit: BUABusinessUnitNode) => {
+    try {
+      const orgId = selectedOrgId || dashboard?.selected_organization_id;
+      const { data } = await buaAPI.listGroups(orgId);
+      setMoveBuTarget({ unit, groups: data.results || [] });
+    } catch {
+      pushToast("Failed to load destination groups for Move.", "error");
+    }
   };
 
   const openCreateBusinessUnitModal = async (initialGroupId?: string) => {
@@ -561,7 +585,18 @@ export default function BusinessUnitAdminPage() {
           </button>
         )}
 
-        {allowed.has("status") && (
+        {allowed.has("move") && row.entity_type === "BUSINESS_UNIT" && (
+          <button
+            type="button"
+            onClick={() => void openMoveBusinessUnitModal(row)}
+            className="border border-[#C8CDD2] bg-white p-1.5 text-[#444746] hover:bg-[#F6F8FC] hover:text-[#1F1F1F]"
+            title="Move Business Unit Between Groups"
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        {allowed.has("status") && row.entity_type !== "DOMAIN" && (
           <button
             type="button"
             onClick={() =>
@@ -627,6 +662,60 @@ export default function BusinessUnitAdminPage() {
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 
       <div className="mx-auto max-w-[1360px] space-y-5">
+        {/* Default BU Fallback, Setup-Readiness & All-Groups-Offline Controlled Banner */}
+        {sessionContext && (sessionContext.all_units_offline || sessionContext.all_online_unready || sessionContext.fallback_required) && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+            <div className="space-y-0.5">
+              <div className="font-semibold">
+                {sessionContext.all_units_offline
+                  ? "All Business Units Offline"
+                  : sessionContext.all_online_unready
+                  ? "Online Units Pending Operational Readiness"
+                  : "Default Business Unit Unavailable"}
+              </div>
+              <div>{sessionContext.banner_message}</div>
+            </div>
+            <div className="flex items-center gap-2">
+              {sessionContext.available_online_units.length > 0 && (
+                <CustomListbox
+                  ariaLabel="Switch default online business unit"
+                  className="w-64"
+                  value={sessionContext.default_business_unit?.usable ? sessionContext.default_business_unit.id : ""}
+                  placeholder="Select Online fallback BU..."
+                  options={sessionContext.available_online_units.map((u) => ({
+                    value: u.id,
+                    label: `${u.code} — ${u.name} (${u.group_name})`,
+                  }))}
+                  onChange={async (buId) => {
+                    try {
+                      const resp = await buaAPI.setDefaultBusinessUnit({
+                        organization_id: selectedOrgId || dashboard?.selected_organization_id,
+                        default_business_unit_id: buId,
+                      });
+                      setSessionContext(resp.data);
+                      pushToast("Updated default Business Unit.", "success");
+                    } catch {
+                      pushToast("Failed to update default Business Unit.", "error");
+                    }
+                  }}
+                />
+              )}
+              {(sessionContext.all_units_offline || sessionContext.all_online_unready) && !sessionContext.can_continue_in_bua && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    logout();
+                    navigate("/login");
+                  }}
+                  className="border border-amber-400 bg-white px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  Sign Out
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {activeNav === "audit" ? (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#C8CDD2] pb-4">
@@ -1276,6 +1365,20 @@ export default function BusinessUnitAdminPage() {
           onCopied={(bu) => {
             setCopyBuModal({ open: false, groups: [], units: [] });
             pushToast(`Copied business unit to ${bu.code} (${bu.name}) in ${bu.business_unit_group}.`, "success");
+            void fetchDashboard();
+          }}
+        />
+      )}
+
+      {/* Business Unit Move Between Groups Modal */}
+      {moveBuTarget && (
+        <BusinessUnitMoveModal
+          unit={moveBuTarget.unit}
+          groups={moveBuTarget.groups}
+          onClose={() => setMoveBuTarget(null)}
+          onMoved={(msg) => {
+            setMoveBuTarget(null);
+            pushToast(msg, "success");
             void fetchDashboard();
           }}
         />

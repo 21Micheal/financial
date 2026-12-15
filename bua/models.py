@@ -88,6 +88,8 @@ class AuditEntityType(models.TextChoices):
     DATA_ACCESS = "DATA_ACCESS", "Data Access"
     SESSION = "SESSION", "Operator Session"
     OPERATION_LOCK = "OPERATION_LOCK", "Operation Lock"
+    OPERATION_JOB = "OPERATION_JOB", "Operation Job"
+    OPERATOR_PREFERENCE = "OPERATOR_PREFERENCE", "Operator Preference"
     SSC = "SSC", "SSC Control"
 
 
@@ -96,10 +98,15 @@ class OperationLockType(models.TextChoices):
     RESTORE = "RESTORE", "Restore"
     ARCHIVE = "ARCHIVE", "Archive"
     COPY = "COPY", "Copy"
+    MOVE = "MOVE", "Move"
+    DELETE = "DELETE", "Delete"
     PACK = "PACK", "Pack"
     SYNCHRONIZE = "SYNCHRONIZE", "Synchronize"
     SETUP_MIGRATION = "SETUP_MIGRATION", "Setup Migration"
     STATUS_DRAIN = "STATUS_DRAIN", "Status Drain"
+    INTEGRITY_CHECK = "INTEGRITY_CHECK", "Referential Integrity Check"
+    BASE_LANGUAGE = "BASE_LANGUAGE", "Base Language Update"
+    HOUSEKEEPING = "HOUSEKEEPING", "Housekeeping"
 
 
 class AuditResult(models.TextChoices):
@@ -665,6 +672,13 @@ class BusinessUnitOperationLock(models.Model):
         on_delete=models.CASCADE,
         related_name="operation_locks",
     )
+    group = models.ForeignKey(
+        BusinessUnitGroup,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="operation_locks",
+    )
     business_unit = models.ForeignKey(
         BusinessUnit,
         null=True,
@@ -672,6 +686,7 @@ class BusinessUnitOperationLock(models.Model):
         on_delete=models.CASCADE,
         related_name="operation_locks",
     )
+    operation_job_id = models.UUIDField(null=True, blank=True, db_index=True)
     operation_type = models.CharField(
         max_length=32,
         choices=OperationLockType.choices,
@@ -698,9 +713,15 @@ class BusinessUnitOperationLock(models.Model):
                 condition=Q(is_active=True, business_unit__isnull=False),
                 name="uq_bua_active_lock_per_bu",
             ),
+            models.UniqueConstraint(
+                fields=["group"],
+                condition=Q(is_active=True, group__isnull=False),
+                name="uq_bua_active_lock_per_group",
+            ),
         ]
         indexes = [
             models.Index(fields=["domain", "is_active", "expires_at"]),
+            models.Index(fields=["group", "is_active", "expires_at"]),
             models.Index(fields=["business_unit", "is_active", "expires_at"]),
         ]
 
@@ -750,6 +771,13 @@ class BUAAuditLog(models.Model):
         default=AuditResult.SUCCESS,
     )
     is_cross_organization = models.BooleanField(default=False)
+    group_code_snapshot = models.CharField(max_length=32, blank=True, default="")
+    target_group_code = models.CharField(max_length=32, blank=True, default="")
+    target_bu_code = models.CharField(max_length=3, blank=True, default="")
+    source_environment = models.CharField(max_length=80, blank=True, default="")
+    target_environment = models.CharField(max_length=80, blank=True, default="")
+    post_action_status = models.CharField(max_length=24, blank=True, default="")
+    operation_job_id = models.UUIDField(null=True, blank=True, db_index=True)
     ip_address = models.GenericIPAddressField(null=True, blank=True)
     user_agent = models.TextField(blank=True)
 
@@ -758,6 +786,7 @@ class BUAAuditLog(models.Model):
         default_permissions = ("view",)
         indexes = [
             models.Index(fields=["domain", "occurred_at"]),
+            models.Index(fields=["domain", "action_code", "occurred_at"]),
             models.Index(fields=["entity_type", "entity_id", "occurred_at"]),
         ]
 
@@ -2072,6 +2101,155 @@ class BusinessUnitAddressLink(models.Model):
                 )
             if not self.address.is_active:
                 raise ValidationError({"address": "Assigned address record is inactive."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+
+# ── Phase 6 Extension (Stage 2+): Processing Jobs & Operator Preferences ──────
+
+
+class OperationJobType(models.TextChoices):
+    TAKE_OFFLINE = "TAKE_OFFLINE", "Take Offline"
+    PUT_ONLINE = "PUT_ONLINE", "Put Online"
+    MOVE_BU = "MOVE_BU", "Move Business Unit"
+    SYNC = "SYNC", "Business Unit Synchronization"
+    ARCHIVE = "ARCHIVE", "Business Unit Archive"
+    ARCHIVE_DELETE = "ARCHIVE_DELETE", "Delete Archived Data"
+    PACK = "PACK", "Pack Business Unit / Group"
+    CONVERT_GROUP = "CONVERT_GROUP", "Convert Store Group to Live"
+    DELETE_BU = "DELETE_BU", "Delete Business Unit"
+    INTEGRITY_CHECK = "INTEGRITY_CHECK", "Check Referential Integrity"
+    ENABLE_CONSTRAINTS = "ENABLE_CONSTRAINTS", "Enable Trusted Constraints"
+    CLEAR_WORK_TABLES = "CLEAR_WORK_TABLES", "Clear Work Tables"
+    HOUSEKEEPING = "HOUSEKEEPING", "Housekeeping"
+    UPDATE_BASE_LANGUAGE = "UPDATE_BASE_LANGUAGE", "Update Base Language Descriptions"
+    AMEND_BASE_LANGUAGE = "AMEND_BASE_LANGUAGE", "Amend Base Language"
+    RECREATE_FOREIGN_KEYS = "RECREATE_FOREIGN_KEYS", "Recreate Missing Foreign Keys"
+
+
+class OperationJobStatus(models.TextChoices):
+    QUEUED = "QUEUED", "Queued"
+    PREPARING = "PREPARING", "Preparing"
+    VALIDATING = "VALIDATING", "Validating"
+    READY = "READY", "Ready"
+    RUNNING = "RUNNING", "Running"
+    FINALIZING = "FINALIZING", "Finalizing"
+    COMPLETED = "COMPLETED", "Completed"
+    COMPLETED_WITH_EXCLUSIONS = "COMPLETED_WITH_EXCLUSIONS", "Completed with Exclusions"
+    COMPLETED_WITH_ERRORS = "COMPLETED_WITH_ERRORS", "Completed with Errors"
+    FAILED = "FAILED", "Failed"
+    CANCELLED = "CANCELLED", "Cancelled"
+
+
+class BUAOperationJob(models.Model):
+    """Shared durable processing job record tracking BUA lifecycle and long-running jobs."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    operation_type = models.CharField(max_length=32, choices=OperationJobType.choices, db_index=True)
+    organization = models.ForeignKey(
+        "licensing.ClientOrganization",
+        on_delete=models.PROTECT,
+        related_name="bua_operation_jobs",
+    )
+    domain = models.ForeignKey(
+        Domain,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="operation_jobs",
+    )
+    group = models.ForeignKey(
+        BusinessUnitGroup,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="operation_jobs",
+    )
+    business_unit = models.ForeignKey(
+        BusinessUnit,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="operation_jobs",
+    )
+    entity_type_snapshot = models.CharField(max_length=30, blank=True, default="")
+    entity_code_snapshot = models.CharField(max_length=32, blank=True, default="")
+    entity_name_snapshot = models.CharField(max_length=150, blank=True, default="")
+
+    status = models.CharField(
+        max_length=32,
+        choices=OperationJobStatus.choices,
+        default=OperationJobStatus.QUEUED,
+        db_index=True,
+    )
+    stage = models.CharField(max_length=64, blank=True, default="Queued")
+    progress_percent = models.PositiveSmallIntegerField(
+        default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+    )
+    records_total = models.PositiveIntegerField(default=0)
+    records_processed = models.PositiveIntegerField(default=0)
+    records_succeeded = models.PositiveIntegerField(default=0)
+    records_excluded = models.PositiveIntegerField(default=0)
+    records_failed = models.PositiveIntegerField(default=0)
+    warnings_json = models.JSONField(default=list, blank=True)
+    result_summary_json = models.JSONField(default=dict, blank=True)
+    error_details = models.TextField(blank=True, default="")
+    checkpoint_json = models.JSONField(default=dict, blank=True)
+    comment = models.CharField(max_length=255, blank=True, default="")
+
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="requested_bua_jobs",
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["domain", "operation_type", "status"]),
+            models.Index(fields=["business_unit", "status"]),
+        ]
+
+    def __str__(self):
+        return f"{self.operation_type} ({self.entity_code_snapshot or 'DOMAIN'}) - {self.status}"
+
+
+class OperatorPreference(models.Model):
+    """Stores an operator's default Business Unit selection for safe login/fallback handling."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="bua_preference",
+    )
+    default_business_unit = models.ForeignKey(
+        BusinessUnit,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="default_for_operators",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        bu_code = self.default_business_unit.code if self.default_business_unit_id else "None"
+        return f"{self.user.email} -> Default BU: {bu_code}"
+
+    def clean(self):
+        if self.default_business_unit_id and getattr(self.user, "organization_id", None):
+            if self.default_business_unit.domain.organization_id != self.user.organization_id:
+                raise ValidationError(
+                    {"default_business_unit": "Default business unit must belong to your organization."}
+                )
 
     def save(self, *args, **kwargs):
         self.clean()

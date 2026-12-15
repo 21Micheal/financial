@@ -11,6 +11,7 @@ from .models import (
     AddressRecord,
     BUAAuditLog,
     BUDGET_LEDGER_CHOICES,
+    BUAOperationJob,
     BusinessUnit,
     BusinessUnitAddressLink,
     BusinessUnitConfig,
@@ -149,8 +150,14 @@ class BusinessUnitNodeSerializer(serializers.ModelSerializer):
             actions.append("amend")
         if caps.get("can_copy_bu"):
             actions.append("copy")
+        if caps.get("can_move_bu"):
+            actions.append("move")
         if caps.get("can_change_status"):
             actions.append("status")
+        if caps.get("can_take_offline") and obj.connection_status != ConnectionStatus.OFFLINE:
+            actions.append("take_offline")
+        if caps.get("can_put_online") and obj.connection_status != ConnectionStatus.ONLINE:
+            actions.append("put_online")
         if caps.get("can_synchronize_bu") and obj.sync_required:
             actions.append("synchronize")
         if caps.get("can_generate_report"):
@@ -252,6 +259,10 @@ class BusinessUnitGroupNodeSerializer(serializers.ModelSerializer):
             actions.append("rename")
         if caps.get("can_change_status"):
             actions.append("status")
+        if caps.get("can_take_offline"):
+            actions.append("take_offline")
+        if caps.get("can_put_online") and obj.group_type == GroupType.LIVE:
+            actions.append("put_online")
         if caps.get("can_generate_report"):
             actions.append("report")
         return actions
@@ -336,8 +347,6 @@ class DomainNodeSerializer(serializers.ModelSerializer):
         actions = []
         if caps.get("can_create_group"):
             actions.append("create_group")
-        if caps.get("can_change_status"):
-            actions.append("status")
         if caps.get("can_generate_report"):
             actions.append("report")
         return actions
@@ -1118,3 +1127,77 @@ def serialize_bu_name_and_addresses(bu: BusinessUnit) -> dict:
             for lnk in links
         ],
     }
+
+
+# ── Phase 6 Extension (Stage 2): Move, Status Lifecycle, Jobs & Preferences ──
+
+
+class MoveBusinessUnitValidateSerializer(serializers.Serializer):
+    destination_group_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class MoveBusinessUnitSerializer(serializers.Serializer):
+    destination_group_id = serializers.UUIDField()
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class TakeOfflineSerializer(serializers.Serializer):
+    mode = serializers.ChoiceField(choices=["auto", "drain"], default="auto")
+    force_disconnect = serializers.BooleanField(default=False)
+    suspend_integrations = serializers.BooleanField(default=True)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class PutOnlineSerializer(serializers.Serializer):
+    business_unit_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        allow_empty=True,
+    )
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class OperatorDefaultBUSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField(required=False, allow_null=True)
+    default_business_unit_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class BUAOperationJobSerializer(serializers.ModelSerializer):
+    operation_type_display = serializers.CharField(source="get_operation_type_display", read_only=True)
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    requested_by_email = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BUAOperationJob
+        fields = [
+            "id",
+            "operation_type",
+            "operation_type_display",
+            "organization_id",
+            "domain_id",
+            "group_id",
+            "business_unit_id",
+            "entity_type_snapshot",
+            "entity_code_snapshot",
+            "entity_name_snapshot",
+            "status",
+            "status_display",
+            "stage",
+            "progress_percent",
+            "records_total",
+            "records_processed",
+            "records_succeeded",
+            "records_excluded",
+            "records_failed",
+            "warnings_json",
+            "result_summary_json",
+            "error_details",
+            "comment",
+            "requested_by_email",
+            "started_at",
+            "completed_at",
+            "created_at",
+        ]
+
+    def get_requested_by_email(self, obj) -> str:
+        return obj.requested_by.email if obj.requested_by_id else "system"

@@ -433,10 +433,25 @@ class SessionHeartbeatView(APIView):
             group_ids=[],
             bu_ids=[bu.id] if bu else [],
         )
+        bu_status = None
+        disconnection_warning = False
+        disconnection_message = ""
+        if bu is not None:
+            bu.refresh_from_db()
+            bu_status = bu.connection_status
+            if bu.connection_status == "GOING_OFFLINE":
+                disconnection_warning = True
+                disconnection_message = (
+                    f"Business Unit '{bu.code}' is Going Offline. Complete or save active work before disconnection finishes."
+                )
+
         return Response(
             {
                 "session_id": str(session.id),
                 "session_scope": session.session_scope,
+                "business_unit_status": bu_status,
+                "disconnection_warning": disconnection_warning,
+                "disconnection_message": disconnection_message,
                 "domain_active_operators": domain_counts.get(domain.id, 0),
                 "business_unit_active_operators": bu_counts.get(bu.id, 0) if bu else None,
             }
