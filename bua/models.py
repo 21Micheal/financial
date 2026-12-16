@@ -65,6 +65,11 @@ class SetupStatus(models.TextChoices):
     READY = "READY", "Ready"
 
 
+class ArchiveDesignation(models.TextChoices):
+    LIVE = "LIVE", "Live Business Unit"
+    ARCHIVE = "ARCHIVE", "Archive Business Unit"
+
+
 class ConnectivityStatus(models.TextChoices):
     NOT_CONFIGURED = "NOT_CONFIGURED", "Not Configured"
     CONFIGURED_DISCONNECTED = "CONFIGURED_DISCONNECTED", "Configured (Not Connected)"
@@ -92,6 +97,7 @@ class AuditEntityType(models.TextChoices):
     OPERATOR_PREFERENCE = "OPERATOR_PREFERENCE", "Operator Preference"
     SSC = "SSC", "SSC Control"
     SYNCHRONIZATION = "SYNCHRONIZATION", "Synchronization"
+    ARCHIVE = "ARCHIVE", "Business Unit Archive"
 
 
 class OperationLockType(models.TextChoices):
@@ -457,6 +463,13 @@ class BusinessUnit(models.Model):
 
     # Mirrors group.group_type == GroupType.LIVE for DB-level partial unique constraint
     is_live_environment = models.BooleanField(default=True, editable=False)
+    # Explicit Live vs Archive designation (kept distinct from Store / Packed Store)
+    archive_designation = models.CharField(
+        max_length=16,
+        choices=ArchiveDesignation.choices,
+        default=ArchiveDesignation.LIVE,
+        db_index=True,
+    )
 
     connection_status = models.CharField(
         max_length=20,
@@ -1262,8 +1275,13 @@ class FinancialCalendar(models.Model):
     code = models.CharField(max_length=20)
     name = models.CharField(max_length=150)
     fiscal_year = models.PositiveSmallIntegerField(default=2026)
+    fiscal_year_start_date = models.DateField(null=True, blank=True)
     period_count = models.PositiveSmallIntegerField(
         default=12,
+        validators=[MinValueValidator(1), MaxValueValidator(999)],
+    )
+    current_open_period = models.PositiveSmallIntegerField(
+        default=1,
         validators=[MinValueValidator(1), MaxValueValidator(999)],
     )
     is_active = models.BooleanField(default=True)
@@ -1562,6 +1580,10 @@ class BusinessUnitConfig(models.Model):
             if not self.business_unit.is_live_environment:
                 raise ValidationError(
                     {"archive_to_bu": "Only Live business units can designate an Archive destination business unit."}
+                )
+            if self.business_unit.archive_designation == ArchiveDesignation.ARCHIVE:
+                raise ValidationError(
+                    {"archive_to_bu": "An Archive business unit cannot designate an outgoing Archive destination."}
                 )
             if self.archive_to_bu.domain_id != self.business_unit.domain_id:
                 raise ValidationError({"archive_to_bu": "Archive business unit must belong to the same Domain."})
@@ -2536,3 +2558,181 @@ class SyncConflictItem(models.Model):
 
     def __str__(self):
         return f"{self.object_type}:{self.record_code} [{self.resolution}]"
+
+
+# ── Phase 6 Extension (Stage 4): Business Unit Archiving ─────────────────────
+
+
+class ArchiveJob(models.Model):
+    """Durable Business Unit Archive / Archive Delete-Only job & history record."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    operation_job = models.OneToOneField(
+        BUAOperationJob,
+        on_delete=models.CASCADE,
+        related_name="archive_job",
+    )
+    organization = models.ForeignKey(
+        "licensing.ClientOrganization",
+        on_delete=models.PROTECT,
+        related_name="bua_archive_jobs",
+    )
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="archive_jobs",
+    )
+    live_bu = models.ForeignKey(
+        BusinessUnit,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="outgoing_archive_jobs",
+    )
+    archive_bu = models.ForeignKey(
+        BusinessUnit,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="incoming_archive_jobs",
+    )
+    live_bu_code = models.CharField(max_length=10, db_index=True)
+    archive_bu_code = models.CharField(max_length=10, db_index=True)
+    archive_code = models.CharField(max_length=40, db_index=True)
+
+    is_delete_only = models.BooleanField(default=False)
+    ledger_archive_requested = models.BooleanField(default=False)
+    archive_period = models.PositiveSmallIntegerField(null=True, blank=True)
+    order_fulfilment_archive_requested = models.BooleanField(default=False)
+    archive_cutoff_date = models.DateField(null=True, blank=True)
+
+    switch_off_detail_auditing = models.BooleanField(default=False)
+    generate_failure_reasons = models.BooleanField(default=True)
+    previous_audit_config_snapshot = models.JSONField(default=dict, blank=True)
+    audit_restored_verified = models.BooleanField(default=True)
+
+    # Category counts use int where module adapter is implemented and null where module is unimplemented
+    totals_by_category = models.JSONField(default=dict, blank=True)
+    stage_checkpoints_json = models.JSONField(default=dict, blank=True)
+    cancellation_requested = models.BooleanField(default=False)
+    comment = models.CharField(max_length=255, blank=True, default="")
+
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="requested_archive_jobs",
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["domain", "archive_code"], name="uq_bua_archive_job_domain_code"),
+        ]
+        indexes = [
+            models.Index(fields=["domain", "live_bu_code", "created_at"]),
+            models.Index(fields=["domain", "archive_bu_code", "created_at"]),
+        ]
+
+    def __str__(self):
+        mode = "DELETE_ONLY" if self.is_delete_only else "ARCHIVE"
+        return f"{self.archive_code} ({self.live_bu_code} -> {self.archive_bu_code}) [{mode}]"
+
+
+class ArchiveFailureReason(models.Model):
+    """Per-transaction exclusion / failure reason generated during archive processing."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    archive_job = models.ForeignKey(
+        ArchiveJob,
+        on_delete=models.CASCADE,
+        related_name="failure_reasons",
+    )
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="archive_failure_reasons",
+    )
+    archive_code = models.CharField(max_length=40, db_index=True)
+    business_unit_code = models.CharField(max_length=10, db_index=True)
+    transaction_type = models.CharField(max_length=48, db_index=True)
+    transaction_id = models.CharField(max_length=80)
+    transaction_reference = models.CharField(max_length=120, blank=True, default="")
+    failure_reason = models.TextField()
+    is_active_latest = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "transaction_type", "transaction_reference"]
+        indexes = [
+            models.Index(fields=["domain", "is_active_latest", "transaction_type"]),
+            models.Index(fields=["domain", "business_unit_code", "archive_code"]),
+        ]
+
+    def __str__(self):
+        return f"{self.archive_code} | {self.transaction_type} {self.transaction_reference or self.transaction_id}"
+
+
+class ArchivedRecordTrace(models.Model):
+    """
+    Immutable source-to-archive transfer trace for shared transaction tables.
+    Prevents double-archiving, preserves original IDs/references, and tracks Delete Only cleanup.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    archive_job = models.ForeignKey(
+        ArchiveJob,
+        on_delete=models.PROTECT,
+        related_name="archived_traces",
+    )
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="archived_traces",
+    )
+    source_bu = models.ForeignKey(
+        BusinessUnit,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="archived_outgoing_traces",
+    )
+    archive_bu = models.ForeignKey(
+        BusinessUnit,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="archived_incoming_traces",
+    )
+    source_bu_code = models.CharField(max_length=10)
+    archive_bu_code = models.CharField(max_length=10)
+    module_key = models.CharField(max_length=40)
+    category_key = models.CharField(max_length=48)
+    original_record_id = models.CharField(max_length=80)
+    original_reference = models.CharField(max_length=120, blank=True, default="")
+    original_ledger_or_doc_type = models.CharField(max_length=64, blank=True, default="")
+    payload_snapshot = models.JSONField(default=dict, blank=True)
+    batch_number = models.PositiveIntegerField(default=1)
+    transferred_at = models.DateTimeField(auto_now_add=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
+    class Meta:
+        ordering = ["-transferred_at", "category_key"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["domain", "module_key", "original_record_id"],
+                condition=Q(deleted_at__isnull=True),
+                name="uq_bua_archived_trace_active_record",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["domain", "archive_bu_code", "deleted_at"]),
+            models.Index(fields=["archive_job", "category_key"]),
+        ]
+
+    def __str__(self):
+        return f"{self.category_key}:{self.original_reference or self.original_record_id} ({self.source_bu_code} -> {self.archive_bu_code})"

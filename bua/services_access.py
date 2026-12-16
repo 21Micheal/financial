@@ -18,6 +18,7 @@ from accounts.models import Role
 from audit.models import AuditEvent
 
 from .models import (
+    ArchiveDesignation,
     AuditEntityType,
     AuditResult,
     BusinessUnit,
@@ -509,6 +510,13 @@ def evaluate_user_bu_access(user, bu: BusinessUnit, *, write: bool = False) -> d
 
     if write and read_only:
         reasons.append("User holds read-only authorization on this business unit; write operations are denied.")
+
+    if bu.archive_designation == ArchiveDesignation.ARCHIVE or hasattr(bu, "archive_source_config"):
+        read_only = True
+        if write:
+            reasons.append(
+                f"Business unit '{bu.code}' is an Archive Business Unit; ordinary operational writes are prohibited (use Delete Only inside BUA Archiving)."
+            )
 
     return {
         "allowed": len(reasons) == 0,

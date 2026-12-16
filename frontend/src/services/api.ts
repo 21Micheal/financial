@@ -190,6 +190,8 @@ export interface BUABusinessUnitNode {
   group_type: BUAGroupType
   group_type_display: string
   is_live_environment: boolean
+  archive_designation?: 'LIVE' | 'ARCHIVE'
+  archive_designation_display?: string
   status: BUAConnectionStatus
   status_display: string
   setup_status: BUASetupStatus
@@ -289,6 +291,11 @@ export interface BUAPermissions {
   can_force_disconnect: boolean
   can_synchronize_bu: boolean
   can_resolve_sync?: boolean
+  can_archive_bu?: boolean
+  can_delete_archive?: boolean
+  can_switch_off_archive_auditing?: boolean
+  can_view_archive_history?: boolean
+  can_view_archive_failures?: boolean
   can_configure_ssc: boolean
   can_view_jobs: boolean
   can_view_audit: boolean
@@ -404,6 +411,7 @@ export interface BUAGeneralEntries {
   archive_to_bu_code: string | null
   archive_from_bu_id: string | null
   archive_from_bu_code: string | null
+  archive_designation?: 'LIVE' | 'ARCHIVE'
   data_archived: boolean
   payment_drive_path: string | null
   payment_drive_restricted: boolean
@@ -1359,6 +1367,48 @@ export const buaAPI = {
       completion_report?: Record<string, unknown>
       job: BUASyncJob
     }>(`/bua/sync/jobs/${jobId}/execute/`, payload || {}),
+
+  getArchiveContext: (buId: string) =>
+    apiClient.get<BUAArchiveContext>(`/bua/business-units/${buId}/archive/context/`),
+
+  executeArchiveJob: (
+    buId: string,
+    payload: {
+      is_delete_only?: boolean
+      confirm_delete_only?: boolean
+      confirm_bu_code?: string
+      ledger_archive?: boolean
+      archive_period?: number | null
+      order_fulfilment_archive?: boolean
+      archive_cutoff_date?: string | null
+      switch_off_detail_auditing?: boolean
+      generate_failure_reasons?: boolean
+      comment?: string
+    },
+  ) => apiClient.post<BUAArchiveJob>(`/bua/business-units/${buId}/archive/execute/`, payload),
+
+  cancelArchiveJob: (jobId: string) =>
+    apiClient.post<BUAArchiveJob>(`/bua/archive/jobs/${jobId}/cancel/`),
+
+  listArchiveHistory: (params?: {
+    organization_id?: string
+    bu_code?: string
+    archive_code?: string
+    date_from?: string
+    date_to?: string
+  }) => apiClient.get<{ results: BUAArchiveJob[] }>('/bua/archive/history/', { params }),
+
+  listArchiveFailureReasons: (params?: {
+    organization_id?: string
+    transaction_type?: string
+    bu_code?: string
+    archive_code?: string
+    active_only?: string
+  }) =>
+    apiClient.get<{ transaction_types: string[]; results: BUAArchiveFailureReason[] }>(
+      '/bua/archive/failure-reasons/',
+      { params },
+    ),
 }
 
 export type BUASyncStatus =
@@ -1484,4 +1534,90 @@ export interface BUASyncJob {
   created_at: string
   updated_at: string
   completed_at: string | null
+}
+
+export interface BUAArchiveContext {
+  business_unit: {
+    id: string
+    code: string
+    name: string
+    archive_designation: 'LIVE' | 'ARCHIVE'
+    data_archived: boolean
+    active_archived_traces: number
+  }
+  prerequisites: {
+    is_archive_bu: boolean
+    live_bu: { id: string; code: string; name: string } | null
+    archive_bu: { id: string; code: string; name: string } | null
+    checks: Array<{ key: string; label: string; passed: boolean; detail: string }>
+    can_archive: boolean
+    can_delete_only: boolean
+  }
+  calendar: {
+    id: string
+    code: string
+    name: string
+    fiscal_year: number
+    fiscal_year_start_date: string | null
+    period_count: number
+    current_open_period: number
+  } | null
+  login_date: string
+  modules: {
+    ledger_archive: { implemented: boolean; label: string; reason: string }
+    order_fulfilment_archive: { implemented: boolean; label: string; reason: string }
+  }
+  permissions: {
+    can_switch_off_auditing: boolean
+  }
+}
+
+export interface BUAArchiveJob {
+  id: string
+  operation_job: BUAOperationJob
+  domain_id: string
+  live_bu_id: string | null
+  archive_bu_id: string | null
+  live_bu_code: string
+  archive_bu_code: string
+  archive_code: string
+  is_delete_only: boolean
+  ledger_archive_requested: boolean
+  archive_period: number | null
+  order_fulfilment_archive_requested: boolean
+  archive_cutoff_date: string | null
+  switch_off_detail_auditing: boolean
+  audit_restored_verified: boolean
+  generate_failure_reasons: boolean
+  totals_by_category: Record<string, number | null>
+  ledger_total: number | null
+  sales_order_total: number | null
+  purchase_order_total: number | null
+  movement_order_total: number | null
+  business_line_import_total: number | null
+  picking_list_total: number | null
+  purchase_invoice_total: number | null
+  purchase_requisition_total: number | null
+  receipt_total: number | null
+  receipt_note_total: number | null
+  sales_invoice_total: number | null
+  failure_count: number
+  comment: string
+  requested_by_email: string
+  started_at: string | null
+  completed_at: string | null
+  created_at: string
+}
+
+export interface BUAArchiveFailureReason {
+  id: string
+  archive_job_id: string
+  archive_code: string
+  business_unit_code: string
+  transaction_type: string
+  transaction_id: string
+  transaction_reference: string
+  failure_reason: string
+  is_active_latest: boolean
+  created_at: string
 }

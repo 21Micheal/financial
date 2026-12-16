@@ -9,6 +9,9 @@ from .models import (
     AccountTypeChoice,
     AddressDesignation,
     AddressRecord,
+    ArchiveDesignation,
+    ArchiveFailureReason,
+    ArchiveJob,
     BUAAuditLog,
     BUDGET_LEDGER_CHOICES,
     BUAOperationJob,
@@ -73,6 +76,10 @@ class BusinessUnitNodeSerializer(serializers.ModelSerializer):
     business_unit_code = serializers.CharField(source="code", read_only=True)
     group_type = serializers.CharField(source="group.group_type", read_only=True)
     group_type_display = serializers.CharField(source="group.get_group_type_display", read_only=True)
+    is_live_environment = serializers.BooleanField(read_only=True)
+    archive_designation_display = serializers.CharField(
+        source="get_archive_designation_display", read_only=True
+    )
     status = serializers.CharField(source="connection_status", read_only=True)
     status_display = serializers.CharField(source="get_connection_status_display", read_only=True)
     setup_status_display = serializers.CharField(source="get_setup_status_display", read_only=True)
@@ -106,6 +113,8 @@ class BusinessUnitNodeSerializer(serializers.ModelSerializer):
             "group_type",
             "group_type_display",
             "is_live_environment",
+            "archive_designation",
+            "archive_designation_display",
             "status",
             "status_display",
             "setup_status",
@@ -166,6 +175,10 @@ class BusinessUnitNodeSerializer(serializers.ModelSerializer):
             actions.append("put_online")
         if caps.get("can_synchronize_bu"):
             actions.append("synchronize")
+        if caps.get("can_archive_bu") and (
+            obj.is_live_environment or obj.archive_designation == ArchiveDesignation.ARCHIVE
+        ):
+            actions.append("archive")
         if caps.get("can_generate_report"):
             actions.append("report")
         return actions
@@ -538,7 +551,9 @@ class FinancialCalendarSerializer(serializers.ModelSerializer):
             "code",
             "name",
             "fiscal_year",
+            "fiscal_year_start_date",
             "period_count",
+            "current_open_period",
             "is_active",
         ]
         read_only_fields = ["id", "domain_id"]
@@ -549,7 +564,9 @@ class FinancialCalendarCreateSerializer(serializers.Serializer):
     code = serializers.CharField(max_length=20)
     name = serializers.CharField(max_length=150)
     fiscal_year = serializers.IntegerField(min_value=1900, max_value=2200, default=2026)
+    fiscal_year_start_date = serializers.DateField(required=False, allow_null=True, default=None)
     period_count = serializers.IntegerField(min_value=1, max_value=999, default=12)
+    current_open_period = serializers.IntegerField(min_value=1, max_value=999, default=1)
     is_active = serializers.BooleanField(default=True)
 
 
@@ -813,6 +830,7 @@ def serialize_general_entries(bu: BusinessUnit, cfg: BusinessUnitConfig, user) -
         "archive_to_bu_code": cfg.archive_to_bu.code if cfg.archive_to_bu_id else None,
         "archive_from_bu_id": str(archive_source.business_unit_id) if archive_source else None,
         "archive_from_bu_code": archive_source.business_unit.code if archive_source else None,
+        "archive_designation": bu.archive_designation,
         "data_archived": cfg.data_archived,
         "payment_drive_path": cfg.payment_drive_path if is_admin else None,
         "payment_drive_restricted": not is_admin,
@@ -1350,4 +1368,76 @@ def serialize_sync_job(job: SyncJob) -> dict:
         "created_at": job.created_at.isoformat(),
         "updated_at": job.updated_at.isoformat(),
         "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+    }
+
+
+# ── Stage 4: Business Unit Archiving Serializers ─────────────────────────────
+
+
+class ArchiveExecuteSerializer(serializers.Serializer):
+    is_delete_only = serializers.BooleanField(required=False, default=False)
+    confirm_delete_only = serializers.BooleanField(required=False, default=False)
+    confirm_bu_code = serializers.CharField(max_length=10, required=False, allow_blank=True, default="")
+    ledger_archive = serializers.BooleanField(required=False, default=False)
+    archive_period = serializers.IntegerField(min_value=1, max_value=999, required=False, allow_null=True, default=None)
+    order_fulfilment_archive = serializers.BooleanField(required=False, default=False)
+    archive_cutoff_date = serializers.DateField(required=False, allow_null=True, default=None)
+    switch_off_detail_auditing = serializers.BooleanField(required=False, default=False)
+    generate_failure_reasons = serializers.BooleanField(required=False, default=True)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    execute_inline = serializers.BooleanField(required=False, default=False)
+
+
+def serialize_archive_failure_reason(r: ArchiveFailureReason) -> dict:
+    return {
+        "id": str(r.id),
+        "archive_job_id": str(r.archive_job_id),
+        "archive_code": r.archive_code,
+        "business_unit_code": r.business_unit_code,
+        "transaction_type": r.transaction_type,
+        "transaction_id": r.transaction_id,
+        "transaction_reference": r.transaction_reference,
+        "failure_reason": r.failure_reason,
+        "is_active_latest": r.is_active_latest,
+        "created_at": r.created_at.isoformat(),
+    }
+
+
+def serialize_archive_job(job: ArchiveJob) -> dict:
+    totals = job.totals_by_category or {}
+    return {
+        "id": str(job.id),
+        "operation_job": BUAOperationJobSerializer(job.operation_job).data,
+        "domain_id": str(job.domain_id),
+        "live_bu_id": str(job.live_bu_id) if job.live_bu_id else None,
+        "archive_bu_id": str(job.archive_bu_id) if job.archive_bu_id else None,
+        "live_bu_code": job.live_bu_code,
+        "archive_bu_code": job.archive_bu_code,
+        "archive_code": job.archive_code,
+        "is_delete_only": job.is_delete_only,
+        "ledger_archive_requested": job.ledger_archive_requested,
+        "archive_period": job.archive_period,
+        "order_fulfilment_archive_requested": job.order_fulfilment_archive_requested,
+        "archive_cutoff_date": job.archive_cutoff_date.isoformat() if job.archive_cutoff_date else None,
+        "switch_off_detail_auditing": job.switch_off_detail_auditing,
+        "audit_restored_verified": job.audit_restored_verified,
+        "generate_failure_reasons": job.generate_failure_reasons,
+        "totals_by_category": totals,
+        "ledger_total": totals.get("ledger"),
+        "sales_order_total": totals.get("sales_order"),
+        "purchase_order_total": totals.get("purchase_order"),
+        "movement_order_total": totals.get("movement_order"),
+        "business_line_import_total": totals.get("business_line_import"),
+        "picking_list_total": totals.get("picking_list"),
+        "purchase_invoice_total": totals.get("purchase_invoice"),
+        "purchase_requisition_total": totals.get("purchase_requisition"),
+        "receipt_total": totals.get("receipt"),
+        "receipt_note_total": totals.get("receipt_note"),
+        "sales_invoice_total": totals.get("sales_invoice"),
+        "failure_count": job.failure_reasons.count(),
+        "comment": job.comment,
+        "requested_by_email": job.requested_by.email if job.requested_by_id else "system",
+        "started_at": job.started_at.isoformat() if job.started_at else None,
+        "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+        "created_at": job.created_at.isoformat(),
     }

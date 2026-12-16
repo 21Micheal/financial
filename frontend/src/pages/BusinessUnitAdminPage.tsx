@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Activity,
+  Archive,
   ArrowLeft,
   ArrowRightLeft,
   Building2,
@@ -36,6 +37,7 @@ import { BusinessUnitCopyModal } from "../components/bua/BusinessUnitCopyModal";
 import { BusinessUnitMoveModal } from "../components/bua/BusinessUnitMoveModal";
 import { AddressMasterModal } from "../components/bua/AddressMasterModal";
 import { SyncWorkflowModal } from "../components/bua/SyncWorkflowModal";
+import { ArchiveWorkflowModal } from "../components/bua/ArchiveWorkflowModal";
 import { useAuthStore } from "../store/authStore";
 import {
   buaAPI,
@@ -216,6 +218,11 @@ export default function BusinessUnitAdminPage() {
     code: string;
     name: string;
     groupType?: string;
+  } | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<{
+    id: string;
+    code: string;
+    name: string;
   } | null>(null);
   const [sessionContext, setSessionContext] = useState<BUASessionContext | null>(null);
   const [domainAddressesModal, setDomainAddressesModal] = useState<{
@@ -646,6 +653,24 @@ export default function BusinessUnitAdminPage() {
           >
             <RefreshCw className="h-3 w-3" />
             <span>Sync</span>
+          </button>
+        )}
+
+        {allowed.has("archive") && row.entity_type === "BUSINESS_UNIT" && (
+          <button
+            type="button"
+            onClick={() =>
+              setArchiveTarget({
+                id: row.id,
+                code: row.business_unit_code,
+                name: row.name,
+              })
+            }
+            className="inline-flex items-center gap-1 border border-[#C8CDD2] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1F1F1F] hover:bg-[#F6F8FC]"
+            title="Business Unit Archiving & History"
+          >
+            <Archive className="h-3 w-3" />
+            <span>Archive</span>
           </button>
         )}
 
@@ -1441,6 +1466,19 @@ export default function BusinessUnitAdminPage() {
         open={Boolean(syncTarget)}
         target={syncTarget}
         onClose={() => setSyncTarget(null)}
+        onSuccess={(msg) => {
+          pushToast(msg, "success");
+          void fetchDashboard();
+        }}
+        onError={(msg) => pushToast(msg, "error")}
+      />
+
+      {/* Archiving Workflow Modal */}
+      <ArchiveWorkflowModal
+        open={Boolean(archiveTarget)}
+        target={archiveTarget}
+        organizationId={selectedOrgId || dashboard?.selected_organization_id}
+        onClose={() => setArchiveTarget(null)}
         onSuccess={(msg) => {
           pushToast(msg, "success");
           void fetchDashboard();

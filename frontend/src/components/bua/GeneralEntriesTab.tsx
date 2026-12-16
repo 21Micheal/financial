@@ -733,7 +733,7 @@ export function GeneralEntriesTab({
           <div className="flex items-center justify-between border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
             <span className="flex items-center gap-1.5 font-semibold text-slate-700">
               <Lock className="h-3.5 w-3.5 text-slate-400" />
-              Data Archived (System-Controlled)
+              Designation / Data Archived (System-Controlled)
             </span>
             <span
               className={clsx(
@@ -741,7 +741,7 @@ export function GeneralEntriesTab({
                 dataArchived ? "text-amber-800" : "text-slate-600",
               )}
             >
-              {dataArchived ? "Yes (Archived)" : "No"}
+              {archiveFromCode ? "Archive BU" : "Live BU"} • {dataArchived ? "Archived" : "Not Archived"}
             </span>
           </div>
         </section>

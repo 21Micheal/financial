@@ -1085,7 +1085,9 @@ class FinancialCalendarListCreateView(APIView):
             code=code,
             name=data["name"].strip(),
             fiscal_year=data["fiscal_year"],
+            fiscal_year_start_date=data.get("fiscal_year_start_date"),
             period_count=data["period_count"],
+            current_open_period=data.get("current_open_period", 1),
             is_active=data.get("is_active", True),
         )
         return Response(FinancialCalendarSerializer(cal).data, status=status.HTTP_201_CREATED)

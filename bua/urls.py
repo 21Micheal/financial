@@ -59,6 +59,13 @@ from .views_sync import (
     SyncJobListView,
     SyncJobValidateView,
 )
+from .views_archive import (
+    ArchiveFailureReasonListView,
+    ArchiveHistoryListView,
+    ArchiveJobCancelView,
+    BusinessUnitArchiveContextView,
+    BusinessUnitArchiveExecuteView,
+)
 
 urlpatterns = [
     path("dashboard/", BUADashboardView.as_view(), name="bua-dashboard"),
@@ -165,5 +172,18 @@ urlpatterns = [
         name="bua-sync-conflict-bulk-resolve",
     ),
     path("sync/jobs/<uuid:job_id>/execute/", SyncJobExecuteView.as_view(), name="bua-sync-execute"),
+    path(
+        "business-units/<uuid:bu_id>/archive/context/",
+        BusinessUnitArchiveContextView.as_view(),
+        name="bua-bu-archive-context",
+    ),
+    path(
+        "business-units/<uuid:bu_id>/archive/execute/",
+        BusinessUnitArchiveExecuteView.as_view(),
+        name="bua-bu-archive-execute",
+    ),
+    path("archive/jobs/<uuid:job_id>/cancel/", ArchiveJobCancelView.as_view(), name="bua-archive-cancel"),
+    path("archive/history/", ArchiveHistoryListView.as_view(), name="bua-archive-history"),
+    path("archive/failure-reasons/", ArchiveFailureReasonListView.as_view(), name="bua-archive-failure-reasons"),
     path("audit-logs/", BUAAuditLogListView.as_view(), name="bua-audit-logs"),
 ]

@@ -25,6 +25,7 @@ from licensing.models import ClientOrganization
 
 from .models import (
     AccountReference,
+    ArchiveDesignation,
     AuditEntityType,
     AuditResult,
     BUAAuditLog,
@@ -1365,8 +1366,15 @@ def apply_general_entries_changes(
                 if target_bu is None:
                     raise ValidationError({"archive_to_bu_id": "Archive business unit must belong to the same Domain."})
                 config.archive_to_bu = target_bu
+                if target_bu.archive_designation != ArchiveDesignation.ARCHIVE:
+                    target_bu.archive_designation = ArchiveDesignation.ARCHIVE
+                    target_bu.save(update_fields=["archive_designation", "updated_at"])
             else:
+                prev_target = config.archive_to_bu
                 config.archive_to_bu = None
+                if prev_target and prev_target.archive_designation == ArchiveDesignation.ARCHIVE:
+                    prev_target.archive_designation = ArchiveDesignation.LIVE
+                    prev_target.save(update_fields=["archive_designation", "updated_at"])
 
     if "data_access_group_id" in general_data:
         dag_id = general_data["data_access_group_id"]
