@@ -20,11 +20,9 @@ export function WorkspaceCommandBar({
   if (!slot) return null;
 
   return createPortal(
-    <div className={clsx("flex h-full min-w-0 flex-1 items-center justify-between gap-3 px-4", className)}>
-      <div className="flex min-w-0 flex-1 items-center gap-3">{children}</div>
-      {actions != null && (
-        <div className="flex shrink-0 items-center gap-3">{actions}</div>
-      )}
+    <div className={clsx("flex h-full min-w-0 flex-1 items-center justify-between gap-4 px-5", className)}>
+      <div className="flex min-w-0 flex-1 items-center gap-2">{children}</div>
+      {actions != null && <div className="flex shrink-0 items-center gap-3">{actions}</div>}
     </div>,
     slot,
   );
