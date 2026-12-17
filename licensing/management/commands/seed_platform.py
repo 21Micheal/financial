@@ -168,9 +168,31 @@ class Command(BaseCommand):
             last_name=opts["admin_last_name"],
             organization=org,
         )
+        # Hub allowlist row first; push identity to Keycloak when Admin sync is configured.
+        try:
+            from accounts.keycloak_admin import KeycloakAdminError, sync_enabled, sync_user_to_keycloak
+
+            if sync_enabled():
+                sync_user_to_keycloak(
+                    user,
+                    password=password,
+                    temporary_password=False,
+                    require_update_password=False,
+                )
+                self.stdout.write(self.style.SUCCESS(
+                    f"Synced {email} to Keycloak (sub={user.keycloak_id})."
+                ))
+        except KeycloakAdminError as exc:
+            self.stdout.write(self.style.WARNING(
+                f"Hub admin created, but Keycloak sync failed: {exc}. "
+                "Fix KEYCLOAK_ADMIN_* and sync from the Users UI, or set the password in Keycloak."
+            ))
+        except Exception as exc:
+            self.stdout.write(self.style.WARNING(f"Keycloak sync skipped: {exc}"))
+
         AuditLog.objects.create(
             event=AuditEvent.USER_CREATED, actor=None,
             object_type="User", object_id=str(user.pk), object_repr=str(user),
-            changes={"source": "seed_platform", "role": user.role},
+            changes={"source": "seed_platform", "role": user.role, "keycloak_id": user.keycloak_id},
         )
         self.stdout.write(self.style.SUCCESS(f"Created platform admin {email}."))

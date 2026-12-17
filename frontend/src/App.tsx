@@ -10,6 +10,7 @@ import GeneralLedgerPage from './pages/GeneralLedgerPage'
 import BusinessUnitAdminPage from './pages/BusinessUnitAdminPage'
 import BusinessUnitSetupPage from './pages/BusinessUnitSetupPage'
 import { AuthBootstrap } from './components/AuthBootstrap'
+import { AuthTransitionHost } from './components/AuthTransitionScreen'
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 
@@ -49,6 +50,7 @@ function App() {
   return (
     <BrowserRouter>
       <AuthBootstrap>
+        <AuthTransitionHost />
         <LoginRedirect />
         <Routes>
           {/* Public */}

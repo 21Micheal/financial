@@ -40,3 +40,56 @@ body {
   width: 100%;
   min-height: 100vh;
 }
+
+/* Infor-style animated blue lines (SSO sign-in / sign-out) */
+.auth-blue-lines {
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
+  height: 36px;
+}
+
+.auth-blue-lines span {
+  display: block;
+  width: 4px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #5bb8e8 0%, #1a84c7 55%, #0d5fa3 100%);
+  animation: auth-blue-line 1.05s ease-in-out infinite;
+}
+
+.auth-blue-lines span:nth-child(1) {
+  height: 14px;
+  animation-delay: 0s;
+}
+.auth-blue-lines span:nth-child(2) {
+  height: 24px;
+  animation-delay: 0.12s;
+}
+.auth-blue-lines span:nth-child(3) {
+  height: 32px;
+  animation-delay: 0.24s;
+}
+.auth-blue-lines span:nth-child(4) {
+  height: 20px;
+  animation-delay: 0.36s;
+}
+
+@keyframes auth-blue-line {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-blue-lines span {
+    animation: none;
+    opacity: 0.85;
+    transform: none;
+  }
+}

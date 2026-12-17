@@ -44,13 +44,26 @@ export function AuthBootstrap({ children }: { children: React.ReactNode }) {
   }, [hydrated, accessToken, user, setUser, logout])
 
   if (!hydrated || !ready) {
+    // Match SSO transition chrome — avoid a dark flash before the login page.
     return (
-      <div style={{
-        minHeight: '100vh', display: 'flex', alignItems: 'center',
-        justifyContent: 'center', background: '#0f172a',
-        color: '#94a3b8', fontSize: '0.9rem',
-      }}>
-        Loading…
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background:
+            'radial-gradient(900px 480px at 100% 0%, rgba(26,132,199,0.22), transparent 55%), linear-gradient(160deg, #f4f8fc 0%, #e8f1f8 100%)',
+          color: '#33415c',
+          fontSize: '0.875rem',
+          fontWeight: 500,
+        }}
+      >
+        <div className="auth-blue-lines" aria-hidden="true">
+          <span /><span /><span /><span />
+        </div>
+        <p style={{ marginTop: '2rem' }}>Loading…</p>
       </div>
     )
   }

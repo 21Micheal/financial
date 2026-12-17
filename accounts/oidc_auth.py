@@ -101,6 +101,8 @@ def resolve_financial_user(claims: dict[str, Any]):
 
     if user is None:
         raise ValueError(
-            "No matching financial-system user exists for this Keycloak identity."
+            "Your identity provider sign-in succeeded, but this account is not "
+            "provisioned in the financial system yet. Ask a platform administrator "
+            "to add your email, then try again."
         )
     return user

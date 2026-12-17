@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "../store/authStore";
 import { oidcLogin } from "../lib/oidcClient";
+import { clearAuthTransition, setAuthTransition } from "../lib/authTransition";
 import logo from "../assets/fse-logo.png";
 
 const FEATURES = ["Streamlined Operations", "Real-Time Insights", "Enhanced Productivity"];
@@ -37,6 +38,11 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const { isAuthenticated } = useAuthStore();
 
+  // Landed from Keycloak SLO (or mid-logout) — drop the transition overlay once.
+  useEffect(() => {
+    clearAuthTransition();
+  }, []);
+
   // Check for existing local session on mount (tab duplication)
   useEffect(() => {
     if (isAuthenticated) {
@@ -48,9 +54,11 @@ export default function LoginPage() {
   const handleKeycloakLogin = async () => {
     setError("");
     setLoading(true);
+    setAuthTransition("signin");
     try {
       await oidcLogin();
     } catch {
+      clearAuthTransition();
       setError("Could not reach the identity provider. Please contact IT support.");
       setLoading(false);
     }
@@ -59,10 +67,12 @@ export default function LoginPage() {
   const handleMicrosoftLogin = async () => {
     setError("");
     setLoading(true);
+    setAuthTransition("signin");
     try {
       // Microsoft login via Keycloak identity provider
       await oidcLogin("microsoft");
     } catch {
+      clearAuthTransition();
       setError("Could not reach Microsoft identity provider. Please contact IT support.");
       setLoading(false);
     }

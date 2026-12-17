@@ -34,8 +34,9 @@ class ResolveFinancialUserTests(TestCase):
         self.assertEqual(unbound.keycloak_id, "new-sub")
 
     def test_strict_allowlist_rejects_unknown(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as ctx:
             resolve_financial_user({"sub": "unknown", "email": "nobody@example.com"})
+        self.assertIn("not provisioned", str(ctx.exception).lower())
 
     def test_legacy_financial_user_id_binds_sub(self):
         unbound = User.objects.create_user(
