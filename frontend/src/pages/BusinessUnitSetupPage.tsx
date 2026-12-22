@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Building2, Save } from "lucide-react";
 import { clsx } from "../components/ui/clsx";
 import { ToastContainer, useToast } from "../components/ui/Toast";
@@ -21,6 +21,9 @@ import {
 } from "../components/bua/CurrencyValuesTabs";
 import { DataAccessTab } from "../components/bua/DataAccessTab";
 import { HeaderAndIdentityTab } from "../components/bua/HeaderAndIdentityTab";
+import { LedgerAssignmentsTab } from "../components/bua/LedgerAssignmentsTab";
+import { SetupReadinessTab } from "../components/bua/SetupReadinessTab";
+import { NoticeModal } from "../components/ui/NoticeModal";
 import {
   buaAPI,
   type BUAAccountReference,
@@ -41,6 +44,7 @@ import { extractApiError } from "../lib/buaValidation";
 import { useAuthStore } from "../store/authStore";
 
 const SETUP_TABS = [
+  { id: "readiness", label: "0. Setup Readiness", implemented: true },
   { id: "header", label: "1. Header Information", implemented: true },
   { id: "general", label: "2. General Entries", implemented: true },
   { id: "value1", label: "3. Value 1 Entries", implemented: true },
@@ -50,6 +54,7 @@ const SETUP_TABS = [
   { id: "value5", label: "7. Value 5 Entries", implemented: true },
   { id: "memo", label: "8. Memo Value Entries", implemented: true },
   { id: "data_access", label: "9. Data Access", implemented: true },
+  { id: "ledger_assignments", label: "10. Ledger Assignments", implemented: true },
 ];
 
 function toGeneralFormState(ge: BUASetupResponse["general_entries"]): GeneralEntriesFormState {
@@ -78,13 +83,20 @@ function toGeneralFormState(ge: BUASetupResponse["general_entries"]): GeneralEnt
 
 export default function BusinessUnitSetupPage() {
   const { buId } = useParams<{ buId: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const canAdmin = user?.role === "platform_admin" || user?.role === "admin";
 
   const [setupData, setSetupData] = useState<BUASetupResponse | null>(null);
   const [groups, setGroups] = useState<BUAGroupNode[]>([]);
-  const [selectedTab, setSelectedTab] = useState("header");
+  const [selectedTab, setSelectedTab] = useState(() => searchParams.get("tab") || "header");
+  const [modalNotice, setModalNotice] = useState<{
+    open: boolean;
+    tone: "success" | "error" | "warning" | "info";
+    title: string;
+    message: string;
+  }>({ open: false, tone: "info", title: "", message: "" });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -157,6 +169,13 @@ export default function BusinessUnitSetupPage() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    const requestedTab = searchParams.get("tab");
+    if (requestedTab && SETUP_TABS.some((t) => t.id === requestedTab)) {
+      setSelectedTab(requestedTab);
+    }
+  }, [searchParams]);
 
   const bu: BUABusinessUnitDetail | null = setupData?.header || null;
 
@@ -275,17 +294,32 @@ export default function BusinessUnitSetupPage() {
       const { data } = await buaAPI.validateSetup(bu.id, buildPayload());
       if (data.valid) {
         setWarnings(data.warnings || []);
-        pushToast(`Validation passed (effective periods: ${data.effective_max_periods}).`, "success");
+        setModalNotice({
+          open: true,
+          tone: "success",
+          title: "Validation Passed",
+          message: `Business Unit Setup validated cleanly (effective max periods: ${data.effective_max_periods}).`,
+        });
       }
     } catch (err: any) {
-      pushToast(extractApiError(err, "Validation failed."), "error");
+      setModalNotice({
+        open: true,
+        tone: "error",
+        title: "Validation Failed",
+        message: extractApiError(err, "Validation failed."),
+      });
     }
   };
 
   const handleSaveAll = async () => {
     if (!bu) return;
     if (totalErrors > 0) {
-      pushToast("Resolve all tab validation errors before saving.", "warning");
+      setModalNotice({
+        open: true,
+        tone: "warning",
+        title: "Resolve Validation Errors",
+        message: "Resolve all tab validation errors before saving Business Unit Setup.",
+      });
       return;
     }
     setSaving(true);
@@ -294,9 +328,19 @@ export default function BusinessUnitSetupPage() {
       const { data } = await buaAPI.saveSetup(bu.id, buildPayload());
       hydrateFromSetup(data);
       setComment("");
-      pushToast(`Saved Business Unit Setup (v${data.general_entries.config_version}) for ${data.header.code}.`, "success");
+      setModalNotice({
+        open: true,
+        tone: "success",
+        title: "Setup Saved",
+        message: `Saved Business Unit Setup (v${data.general_entries.config_version}) for ${data.header.code}.`,
+      });
     } catch (err: any) {
-      pushToast(extractApiError(err, "Failed to save Business Unit Setup."), "error");
+      setModalNotice({
+        open: true,
+        tone: "error",
+        title: "Save Failed",
+        message: extractApiError(err, "Failed to save Business Unit Setup."),
+      });
     } finally {
       setSaving(false);
     }
@@ -359,6 +403,13 @@ export default function BusinessUnitSetupPage() {
       activeId="setup"
     >
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      <NoticeModal
+        open={modalNotice.open}
+        tone={modalNotice.tone}
+        title={modalNotice.title}
+        message={modalNotice.message}
+        onClose={() => setModalNotice((prev) => ({ ...prev, open: false }))}
+      />
       <div className="mx-auto max-w-[1360px] space-y-5">
         {loading ? (
           <div className="border border-[#C8CDD2] bg-white p-12 text-center text-sm text-slate-500">
@@ -480,6 +531,14 @@ export default function BusinessUnitSetupPage() {
                   );
                 })}
               </div>
+
+              {selectedTab === "readiness" && (
+                <SetupReadinessTab
+                  readiness={setupData.readiness || null}
+                  onSelectLocalTab={(tabId) => setSelectedTab(tabId)}
+                  onRefresh={loadData}
+                />
+              )}
 
               {selectedTab === "header" && (
                 <HeaderAndIdentityTab
@@ -609,6 +668,10 @@ export default function BusinessUnitSetupPage() {
                   }}
                   onToast={pushToast}
                 />
+              )}
+
+              {selectedTab === "ledger_assignments" && (
+                <LedgerAssignmentsTab bu={bu} canAdmin={canAdmin} onSaved={loadData} />
               )}
 
               {canAdmin && ["general", "value1", "value2", "value3", "value4", "value5", "memo"].includes(selectedTab) && (

@@ -102,6 +102,11 @@ class AuditEntityType(models.TextChoices):
     CONVERT_GROUP = "CONVERT_GROUP", "Convert Store Group to Live"
     LANGUAGE = "LANGUAGE", "Base Language"
     MAINTENANCE = "MAINTENANCE", "Advanced Maintenance"
+    LEDGER_BOOK = "LEDGER_BOOK", "Ledger Book"
+    BUDGET_LABEL = "BUDGET_LABEL", "Budget Label"
+    LEDGER_SETUP = "LEDGER_SETUP", "Ledger Setup"
+    REPORT_MODEL = "REPORT_MODEL", "Report Model"
+    FILTER_DICTIONARY = "FILTER_DICTIONARY", "Filter Data Dictionary"
 
 
 class OperationLockType(models.TextChoices):
@@ -626,6 +631,25 @@ class BusinessUnit(models.Model):
                 "Cannot delete a business unit containing financial or operational records. "
                 "Use controlled lifecycle or archiving instead."
             )
+        from ledger.models import (
+            BudgetLabel,
+            BusinessUnitReportModel,
+            FilterDictionaryState,
+            LedgerBook,
+            LedgerJournal,
+            LedgerSetup,
+            LedgerTransaction,
+        )
+
+        if LedgerTransaction.objects.filter(business_unit=self).exists() or LedgerJournal.objects.filter(business_unit=self).exists():
+            raise ValidationError(
+                "Cannot delete a business unit containing ledger journals or transactions."
+            )
+        BusinessUnitReportModel.objects.filter(business_unit=self).delete()
+        FilterDictionaryState.objects.filter(business_unit=self).delete()
+        BudgetLabel.objects.filter(business_unit=self).delete()
+        LedgerSetup.objects.filter(business_unit=self).delete()
+        LedgerBook.objects.filter(business_unit=self).delete()
         return super().delete(*args, **kwargs)
 
 
@@ -1471,9 +1495,30 @@ class BusinessUnitConfig(models.Model):
     )
 
     # Options
-    primary_budget_ledger = models.CharField(max_length=1, blank=True, choices=BUDGET_LEDGER_CHOICES, default="B")
+    primary_budget_ledger = models.CharField(max_length=1, blank=True, choices=BUDGET_LEDGER_CHOICES, default="")
     purchase_commitment_ledger = models.CharField(max_length=1, blank=True, choices=BUDGET_LEDGER_CHOICES, default="")
     expected_revenue_ledger = models.CharField(max_length=1, blank=True, choices=BUDGET_LEDGER_CHOICES, default="")
+    primary_budget_ledger_book = models.ForeignKey(
+        "ledger.LedgerBook",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="primary_budget_for_configs",
+    )
+    purchase_commitment_ledger_book = models.ForeignKey(
+        "ledger.LedgerBook",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="purchase_commitment_for_configs",
+    )
+    expected_revenue_ledger_book = models.ForeignKey(
+        "ledger.LedgerBook",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="expected_revenue_for_configs",
+    )
     financial_calendar = models.ForeignKey(
         FinancialCalendar,
         null=True,

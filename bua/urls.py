@@ -89,6 +89,7 @@ from .views_advanced import (
     TrustedConstraintsView,
     UpdateBaseLanguageDescriptionsView,
 )
+from ledger.views import BusinessUnitSetupReadinessView
 
 urlpatterns = [
     path("dashboard/", BUADashboardView.as_view(), name="bua-dashboard"),
@@ -114,6 +115,7 @@ urlpatterns = [
         name="bua-bu-move",
     ),
     path("business-units/<uuid:bu_id>/setup/", BusinessUnitSetupView.as_view(), name="bua-business-unit-setup"),
+    path("business-units/<uuid:bu_id>/readiness/", BusinessUnitSetupReadinessView.as_view(), name="bua-business-unit-readiness"),
     path(
         "business-units/<uuid:bu_id>/setup/validate/",
         BusinessUnitSetupValidateView.as_view(),

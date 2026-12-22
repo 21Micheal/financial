@@ -39,6 +39,9 @@ FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:3001")
 USE_X_FORWARDED_HOST = True
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
+# Conditional external component flags (e.g., PK1 Filter Data Dictionary package)
+PK1_COMPONENT_INSTALLED = env.bool("PK1_COMPONENT_INSTALLED", default=False)
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -57,6 +60,7 @@ INSTALLED_APPS = [
     "licensing",
     "audit",
     "bua",
+    "ledger",
 ]
 
 MIDDLEWARE = [

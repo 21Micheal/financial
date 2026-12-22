@@ -9,6 +9,7 @@ import UsersPage from './pages/UsersPage'
 import GeneralLedgerPage from './pages/GeneralLedgerPage'
 import BusinessUnitAdminPage from './pages/BusinessUnitAdminPage'
 import BusinessUnitSetupPage from './pages/BusinessUnitSetupPage'
+import ReportingPage from './pages/ReportingPage'
 import { AuthBootstrap } from './components/AuthBootstrap'
 import { AuthTransitionHost } from './components/AuthTransitionScreen'
 import { useEffect } from 'react'
@@ -61,7 +62,14 @@ function App() {
           {/* Protected */}
           <Route path="/change-password" element={<RequireAuth><ChangePasswordPage /></RequireAuth>} />
           <Route path="/launcher"        element={<RequireAuth><LauncherPage /></RequireAuth>} />
-          <Route path="/gl"              element={<RequireAuth><GeneralLedgerPage /></RequireAuth>} />
+          <Route path="/gl"                        element={<RequireAuth><GeneralLedgerPage /></RequireAuth>} />
+          <Route path="/gl/setup/ledger-books"     element={<RequireAuth><GeneralLedgerPage /></RequireAuth>} />
+          <Route path="/gl/setup/budget-labels"    element={<RequireAuth><GeneralLedgerPage /></RequireAuth>} />
+          <Route path="/gl/setup/ledger-setup"     element={<RequireAuth><GeneralLedgerPage /></RequireAuth>} />
+          <Route path="/gl/accounts"               element={<RequireAuth><GeneralLedgerPage /></RequireAuth>} />
+          <Route path="/gl/journals"               element={<RequireAuth><GeneralLedgerPage /></RequireAuth>} />
+          <Route path="/reporting"                 element={<RequireAuth><ReportingPage /></RequireAuth>} />
+          <Route path="/reporting/setup/report-models" element={<RequireAuth><ReportingPage /></RequireAuth>} />
           <Route path="/bua"                    element={<RequireAuth><BusinessUnitAdminPage /></RequireAuth>} />
           <Route path="/bua/units/:buId/setup" element={<RequireAuth><BusinessUnitSetupPage /></RequireAuth>} />
           <Route path="/users"           element={<RequireAuth><UsersPage /></RequireAuth>} />

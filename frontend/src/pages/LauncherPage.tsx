@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, BookOpen, Building2 } from "lucide-react";
+import { ArrowRight, BookOpen, Building2, FileBarChart2 } from "lucide-react";
 import { Search, X, AlertTriangle, Users } from "../components/ui/icons";
 import { clsx } from "../components/ui/clsx";
 import { useAuthStore } from "../store/authStore";
@@ -305,6 +305,7 @@ export default function LauncherPage() {
           {!collapsed && <SidebarLabel collapsed={false}>Financial modules</SidebarLabel>}
           <SidebarLink to="/gl" label="General Ledger" icon={BookOpen} collapsed={collapsed} />
           <SidebarLink to="/bua" label="Business Unit Admin" icon={Building2} collapsed={collapsed} />
+          <SidebarLink to="/reporting/setup/report-models" label="Reporting Setup" icon={FileBarChart2} collapsed={collapsed} />
 
           <SidebarLabel collapsed={collapsed}>Service providers</SidebarLabel>
           {systems.map((system) => {
@@ -409,6 +410,12 @@ export default function LauncherPage() {
               icon={Building2}
               name="Business Unit Administration"
               description="Domains, store groups, business units and operators."
+            />
+            <ModuleCard
+              to="/reporting/setup/report-models"
+              icon={FileBarChart2}
+              name="Reporting Setup"
+              description="Domain Report Models, Business Unit reporting prerequisites and conditional PK1 dictionary."
             />
           </div>
         </section>

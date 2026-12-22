@@ -311,6 +311,17 @@ export interface BUAPermissions {
   can_update_base_language?: boolean
   can_amend_base_language?: boolean
   can_recreate_foreign_keys?: boolean
+  can_view_ledger_books?: boolean
+  can_create_budget_ledger?: boolean
+  can_amend_ledger?: boolean
+  can_deactivate_ledger?: boolean
+  can_manage_budget_labels?: boolean
+  can_configure_ledger_setup?: boolean
+  can_assign_budget_ledgers?: boolean
+  can_manage_report_models?: boolean
+  can_regenerate_filter_dictionary?: boolean
+  can_view_ledger_audit?: boolean
+  can_view_setup_readiness?: boolean
   can_configure_ssc: boolean
   can_view_jobs: boolean
   can_view_audit: boolean
@@ -703,6 +714,8 @@ export interface BUASetupResponse {
   memo: BUAMemoConfig
   data_access: BUADataAccessContext
   currency_readiness_issues: string[]
+  ledger_assignments?: LedgerAssignmentsResponse
+  readiness?: SetupReadinessResponse
   warnings?: string[]
   reference_options: {
     financial_calendars: BUAFinancialCalendar[]
@@ -1605,6 +1618,143 @@ export const buaAPI = {
     business_unit_id?: string | null
     comment?: string
   }) => apiClient.post<BUAForeignKeysResult>('/bua/advanced/foreign-keys/recreate/', payload),
+
+  getSetupReadiness: (buId: string) =>
+    apiClient.get<SetupReadinessResponse>(`/bua/business-units/${buId}/readiness/`),
+}
+
+export const erpRegistryAPI = {
+  listFunctions: (params?: { q?: string; module?: string }) =>
+    apiClient.get<{ results: ERPFunctionEntry[] }>('/erp/functions/', { params }),
+
+  lookupFunction: (lookup: string) =>
+    apiClient.get<ERPFunctionEntry>('/erp/functions/', { params: { lookup } }),
+}
+
+export const ledgerAPI = {
+  listBooks: (params?: {
+    business_unit_id?: string
+    search?: string
+    ledger_type?: 'ACTUAL' | 'BUDGET' | ''
+    status?: 'ACTIVE' | 'INACTIVE' | ''
+  }) => apiClient.get<LedgerBooksListResponse>('/ledger/books/', { params }),
+
+  getBookDetail: (bookId: string) =>
+    apiClient.get<LedgerBookDetail>(`/ledger/books/${bookId}/`),
+
+  createBudgetLedger: (payload: {
+    business_unit_id: string
+    ledger_code: string
+    ledger_name: string
+    description?: string
+    label_code?: string
+    label_name?: string
+    label_description?: string
+    setup_overrides?: Partial<LedgerSetupFields> | null
+    comment?: string
+  }) => apiClient.post<LedgerBookDetail>('/ledger/books/create-budget/', payload),
+
+  amendBook: (
+    bookId: string,
+    payload: Partial<{
+      ledger_name: string
+      description: string
+      status: 'ACTIVE' | 'INACTIVE'
+      comment: string
+    }>,
+  ) => apiClient.patch<LedgerBookDetail>(`/ledger/books/${bookId}/`, payload),
+
+  listBudgetLabels: (businessUnitId: string) =>
+    apiClient.get<BudgetLabelsResponse>('/ledger/budget-labels/', {
+      params: { business_unit_id: businessUnitId },
+    }),
+
+  createBudgetLabel: (payload: {
+    business_unit_id: string
+    ledger_book_id: string
+    label_code: string
+    label_name: string
+    description?: string
+  }) => apiClient.post('/ledger/budget-labels/', payload),
+
+  amendBudgetLabel: (
+    labelId: string,
+    payload: Partial<{
+      ledger_book_id: string
+      label_code: string
+      label_name: string
+      description: string
+    }>,
+  ) => apiClient.patch(`/ledger/budget-labels/${labelId}/`, payload),
+
+  getLedgerSetup: (businessUnitId: string, ledgerBookId?: string) =>
+    apiClient.get<LedgerSetupBundle>('/ledger/setup/', {
+      params: {
+        business_unit_id: businessUnitId,
+        ...(ledgerBookId ? { ledger_book_id: ledgerBookId } : {}),
+      },
+    }),
+
+  saveLedgerSetup: (
+    payload: Partial<LedgerSetupFields> & {
+      business_unit_id: string
+      ledger_book_id?: string | null
+      clear_override?: boolean
+      comment?: string
+    },
+  ) => apiClient.put<LedgerSetupBundle>('/ledger/setup/', payload),
+
+  getAssignments: (buId: string) =>
+    apiClient.get<LedgerAssignmentsResponse>(`/ledger/assignments/${buId}/`),
+
+  saveAssignments: (
+    buId: string,
+    payload: {
+      primary_budget_ledger: string
+      purchase_commitment_ledger: string
+      expected_revenue_ledger: string
+      comment?: string
+    },
+  ) => apiClient.put<LedgerAssignmentsResponse>(`/ledger/assignments/${buId}/`, payload),
+
+  listReportModels: (params?: { organization_id?: string; business_unit_id?: string }) =>
+    apiClient.get<ReportModelsContextResponse>('/ledger/report-models/', { params }),
+
+  createReportModel: (payload: {
+    organization_id?: string
+    code: string
+    name: string
+    description?: string
+    report_category: ReportModelCategory
+    is_active?: boolean
+  }) => apiClient.post('/ledger/report-models/', payload),
+
+  amendReportModel: (
+    modelId: string,
+    payload: Partial<{
+      code: string
+      name: string
+      description: string
+      report_category: ReportModelCategory
+      is_active: boolean
+    }>,
+  ) => apiClient.patch(`/ledger/report-models/${modelId}/`, payload),
+
+  attachReportModelToBU: (
+    buId: string,
+    payload: { report_model_id: string; attach?: boolean; is_enabled?: boolean; is_default?: boolean },
+  ) => apiClient.post<ReportModelsContextResponse>(`/ledger/business-units/${buId}/report-models/`, payload),
+
+  getFilterDictionaryState: (buId: string) =>
+    apiClient.get<FilterDictionaryState>(`/ledger/filter-dictionary/${buId}/regenerate/`),
+
+  regenerateFilterDictionary: (buId: string, simulateFailure = false) =>
+    apiClient.post<FilterDictionaryState>(`/ledger/filter-dictionary/${buId}/regenerate/`, {
+      simulate_failure: simulateFailure,
+    }),
+
+  listAuditLogs: (params?: { organization_id?: string; bu_code?: string }) =>
+    apiClient.get<{ count: number; results: BUAAuditLogEntry[] }>('/ledger/audit-logs/', { params }),
 }
 
 export type BUASyncStatus =
@@ -2166,4 +2316,261 @@ export interface BUAForeignKeysResult {
   }>
   recreated?: string[]
   failed?: Array<Record<string, unknown>>
+}
+
+export interface ERPFunctionEntry {
+  function_id: string
+  name: string
+  lookup_code: string
+  aliases: string[]
+  module: string
+  navigation_group: string
+  canonical_route: string
+  required_permissions: string[]
+  requires_bu_context: boolean
+  is_active: boolean
+  description: string
+  show_in_sidebar: boolean
+}
+
+export interface LedgerBookSummary {
+  id: string
+  organization_id: string
+  domain_id: string
+  business_unit_id: string
+  business_unit_code: string
+  business_unit_name: string
+  ledger_code: string
+  ledger_name: string
+  ledger_type: 'ACTUAL' | 'BUDGET'
+  ledger_type_display: string
+  description: string
+  status: 'ACTIVE' | 'INACTIVE'
+  status_display: string
+  budget_label: {
+    id: string
+    label_code: string
+    label_name: string
+    description: string
+  } | null
+  assigned_purposes: string[]
+  assigned_purpose_summary: string
+  has_custom_setup: boolean
+  transaction_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface LedgerBooksListResponse {
+  business_unit?: {
+    id: string
+    code: string
+    name: string
+    organization_id: string
+  }
+  business_units?: Array<{
+    id: string
+    code: string
+    name: string
+    group_code: string
+    group_type: BUAGroupType
+    status: BUAConnectionStatus
+  }>
+  available_budget_codes: string[]
+  results: LedgerBookSummary[]
+}
+
+export interface LedgerSetupFields {
+  posting_control: 'OPEN' | 'CONTROLLED' | 'SUSPENDED'
+  journal_numbering_prefix: string
+  allow_provisional_postings: boolean
+  require_balanced_journals: boolean
+  period_restriction_mode: 'OPEN_PERIODS_ONLY' | 'ALLOW_FUTURE_PERIODS' | 'CLOSED'
+  min_open_period: number | null
+  max_open_period: number | null
+  enforce_budget_check: boolean
+  allow_manual_journals: boolean
+  allow_import_postings: boolean
+  require_reference: boolean
+  require_description: boolean
+  reporting_visibility: 'STANDARD' | 'CONSOLIDATION_INCLUDED' | 'EXCLUDED'
+  custom_rules_json: Record<string, unknown>
+}
+
+export interface LedgerSetupBundle {
+  business_unit_id: string
+  business_unit_code: string
+  bu_effective_max_periods: number
+  bu_default: LedgerSetupFields & {
+    id: string
+    scope: string
+    is_configured: boolean
+    updated_at: string
+  }
+  ledger_override: (LedgerSetupFields & {
+    id: string
+    ledger_book_id: string
+    ledger_code: string
+    scope: string
+    is_configured: boolean
+    updated_at: string
+  }) | null
+  effective: LedgerSetupFields & {
+    id: string
+    scope: string
+    is_configured: boolean
+    inherited_from_bu_default: boolean
+    updated_at: string
+  }
+}
+
+export interface LedgerBookDetail {
+  id: string
+  organization_id: string
+  domain_id: string
+  business_unit_id: string
+  business_unit_code: string
+  business_unit_name: string
+  ledger_code: string
+  ledger_name: string
+  ledger_type: 'ACTUAL' | 'BUDGET'
+  ledger_type_display: string
+  description: string
+  status: 'ACTIVE' | 'INACTIVE'
+  status_display: string
+  assigned_purposes: string[]
+  transaction_count: number
+  budget_label: {
+    id: string
+    label_code: string
+    label_name: string
+    description: string
+  } | null
+  setup: LedgerSetupBundle
+  setup_complete: boolean
+  created_at: string
+  updated_at: string
+  audit_history: BUAAuditLogEntry[]
+}
+
+export interface BudgetLabelsResponse {
+  business_unit_id: string
+  business_unit_code: string
+  available_budget_books: Array<{
+    id: string
+    ledger_code: string
+    ledger_name: string
+    status: 'ACTIVE' | 'INACTIVE'
+    has_label: boolean
+  }>
+  results: Array<{
+    id: string
+    business_unit_id: string
+    ledger_book_id: string
+    ledger_code: string
+    ledger_name: string
+    ledger_status: 'ACTIVE' | 'INACTIVE'
+    label_code: string
+    label_name: string
+    description: string
+    updated_at: string
+  }>
+}
+
+export interface LedgerAssignmentsResponse {
+  business_unit_id: string
+  business_unit_code: string
+  business_unit_name: string
+  primary_budget_ledger: string
+  purchase_commitment_ledger: string
+  expected_revenue_ledger: string
+  slot_details: {
+    primary_budget: { ledger_code: string; status: string; valid: boolean; warning: string; ledger_name?: string; budget_label?: string }
+    purchase_commitment: { ledger_code: string; status: string; valid: boolean; warning: string; ledger_name?: string; budget_label?: string }
+    expected_revenue: { ledger_code: string; status: string; valid: boolean; warning: string; ledger_name?: string; budget_label?: string }
+  }
+  eligible_budget_ledgers: Array<{
+    id: string
+    ledger_code: string
+    ledger_name: string
+    status: 'ACTIVE' | 'INACTIVE'
+    label_code: string
+    label_name: string
+  }>
+}
+
+export type ReportModelCategory =
+  | 'TRIAL_BALANCE'
+  | 'INCOME_STATEMENT'
+  | 'BALANCE_SHEET'
+  | 'BUDGET_VARIANCE'
+  | 'TRANSACTION_LISTING'
+  | 'CUSTOM'
+
+export interface ReportModelsContextResponse {
+  domain_id: string
+  business_unit_id: string | null
+  business_unit_code: string | null
+  results: Array<{
+    id: string
+    code: string
+    name: string
+    description: string
+    report_category: ReportModelCategory
+    report_category_display: string
+    definition_json: Record<string, unknown>
+    is_active: boolean
+    attached_to_bu: boolean
+    bu_enabled: boolean
+    bu_is_default: boolean
+    updated_at: string
+  }>
+}
+
+export interface FilterDictionaryState {
+  business_unit_id: string
+  business_unit_code: string
+  component_installed: boolean
+  mandatory: boolean
+  status: 'NOT_APPLICABLE' | 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED'
+  status_display: string
+  last_regenerated_at: string | null
+  last_regenerated_by: string | null
+  error_message: string
+  attempt_count: number
+}
+
+export interface SetupReadinessTask {
+  key: string
+  title: string
+  requirement: 'MANDATORY' | 'CONDITIONAL' | 'OPTIONAL'
+  status: 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED' | 'OPTIONAL' | 'BLOCKED' | 'FAILED'
+  detail: string
+  function_code: string
+  canonical_route: string
+}
+
+export interface SetupReadinessResponse {
+  business_unit_id: string
+  business_unit_code: string
+  business_unit_name: string
+  declared_setup_status: BUASetupStatus
+  configuration_forms_saved: boolean
+  configuration_ready: boolean
+  operational_ready: boolean
+  connection_status: BUAConnectionStatus
+  sync_required: boolean
+  pk1_component_installed: boolean
+  summary_counts: {
+    total: number
+    completed: number
+    in_progress: number
+    not_started: number
+    optional: number
+    blocked: number
+    failed: number
+    mandatory_outstanding: number
+  }
+  readiness_domains: Record<string, { name: string; status: string }>
+  tasks: SetupReadinessTask[]
 }

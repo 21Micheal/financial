@@ -418,8 +418,25 @@ def delete_business_unit_controlled(
         for adapter in DELETION_DEPENDENCY_ADAPTERS.values():
             adapter_cleanups.append(adapter.cleanup_for_unit(locked_bu, actor=actor))
 
-        # Detach operator defaults safely
+        # Detach operator defaults & remove non-transactional Phase 7 ledger definitions before BU deletion
         OperatorPreference.objects.filter(default_business_unit=locked_bu).update(default_business_unit=None)
+        from ledger.models import BudgetLabel, BusinessUnitReportModel, FilterDictionaryState, LedgerBook, LedgerJournal, LedgerSetup, LedgerTransaction
+
+        if LedgerTransaction.objects.filter(business_unit=locked_bu).exists() or LedgerJournal.objects.filter(business_unit=locked_bu).exists():
+            raise ConflictError(f"Business unit '{locked_bu.code}' has LedgerJournal / LedgerTransaction rows and cannot be deleted.")
+
+        cfg = get_or_create_bu_config(locked_bu)
+        if cfg.primary_budget_ledger_book_id or cfg.purchase_commitment_ledger_book_id or cfg.expected_revenue_ledger_book_id:
+            cfg.primary_budget_ledger_book = None
+            cfg.purchase_commitment_ledger_book = None
+            cfg.expected_revenue_ledger_book = None
+            cfg.save(update_fields=["primary_budget_ledger_book", "purchase_commitment_ledger_book", "expected_revenue_ledger_book"])
+
+        BusinessUnitReportModel.objects.filter(business_unit=locked_bu).delete()
+        FilterDictionaryState.objects.filter(business_unit=locked_bu).delete()
+        BudgetLabel.objects.filter(business_unit=locked_bu).delete()
+        LedgerSetup.objects.filter(business_unit=locked_bu).delete()
+        LedgerBook.objects.filter(business_unit=locked_bu).delete()
 
         # Create durable Operation Job BEFORE row deletion (FK sets business_unit=NULL automatically via SET_NULL)
         action_comment = (

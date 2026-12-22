@@ -980,6 +980,8 @@ def _setup_response_payload(bu: BusinessUnit, user) -> dict:
     pay_terms = PaymentTermsGroup.objects.filter(domain=bu.domain, is_active=True).order_by("code")
     pay_methods = PaymentMethod.objects.filter(domain=bu.domain, is_active=True).order_by("code")
     currency_values = serialize_currency_values_1_to_3(cfg)
+    from ledger.readiness import compute_bu_setup_readiness
+    from ledger.services import get_bu_ledger_assignments
 
     return {
         "header": BusinessUnitDetailSerializer(bu, context=ctx).data,
@@ -988,6 +990,8 @@ def _setup_response_payload(bu: BusinessUnit, user) -> dict:
         **currency_values,
         "data_access": serialize_bu_data_access_context(bu),
         "currency_readiness_issues": validate_currency_readiness(bu, cfg),
+        "ledger_assignments": get_bu_ledger_assignments(bu=bu, user=user),
+        "readiness": compute_bu_setup_readiness(bu=bu, user=user),
         "reference_options": {
             "financial_calendars": FinancialCalendarSerializer(calendars, many=True).data,
             "currency_codes": CurrencyCodeSerializer(currencies, many=True).data,

@@ -71,6 +71,16 @@ class AuditEvent(models.TextChoices):
     BUA_OPERATION_JOB = "bua.operation_job", "BUA Operation Job"
     BUA_CROSS_ORG_ACCESS = "bua.cross_org_access", "BUA Cross-Organization Administration"
 
+    # Phase 7: Multi-Ledger & Setup Dependency events
+    LEDGER_BOOK_CREATED = "ledger.book_created", "Ledger Book Created"
+    LEDGER_BOOK_AMENDED = "ledger.book_amended", "Ledger Book Amended"
+    LEDGER_BOOK_STATUS_CHANGED = "ledger.book_status_changed", "Ledger Book Status Changed"
+    BUDGET_LABEL_SAVED = "ledger.budget_label_saved", "Budget Label Saved"
+    LEDGER_SETUP_UPDATED = "ledger.setup_updated", "Ledger Setup Updated"
+    LEDGER_ASSIGNMENTS_UPDATED = "ledger.assignments_updated", "Business Unit Ledger Assignments Updated"
+    REPORT_MODEL_SAVED = "ledger.report_model_saved", "Report Model Updated"
+    FILTER_DICT_REGENERATED = "ledger.filter_dict_regenerated", "Filter Data Dictionary Regenerated"
+
 
 class AuditLog(models.Model):
     """Append-only audit log. Never update or delete rows."""
