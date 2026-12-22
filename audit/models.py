@@ -66,6 +66,8 @@ class AuditEvent(models.TextChoices):
     BUA_ARCHIVE_DELETED = "bua.archive_deleted", "BUA Archived Data Deleted"
     BUA_PACKED = "bua.packed", "BUA Business Unit Packed"
     BUA_CONVERTED_TO_LIVE = "bua.converted_to_live", "BUA Store Group Converted to Live"
+    BUA_ADVANCED_ADMIN = "bua.advanced_admin", "BUA Advanced Administration"
+    BUA_LANGUAGE_UPDATED = "bua.language_updated", "BUA Base Language Updated"
     BUA_OPERATION_JOB = "bua.operation_job", "BUA Operation Job"
     BUA_CROSS_ORG_ACCESS = "bua.cross_org_access", "BUA Cross-Organization Administration"
 

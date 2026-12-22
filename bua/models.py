@@ -100,6 +100,8 @@ class AuditEntityType(models.TextChoices):
     ARCHIVE = "ARCHIVE", "Business Unit Archive"
     PACK = "PACK", "Business Unit Pack"
     CONVERT_GROUP = "CONVERT_GROUP", "Convert Store Group to Live"
+    LANGUAGE = "LANGUAGE", "Base Language"
+    MAINTENANCE = "MAINTENANCE", "Advanced Maintenance"
 
 
 class OperationLockType(models.TextChoices):
@@ -116,6 +118,9 @@ class OperationLockType(models.TextChoices):
     INTEGRITY_CHECK = "INTEGRITY_CHECK", "Referential Integrity Check"
     BASE_LANGUAGE = "BASE_LANGUAGE", "Base Language Update"
     HOUSEKEEPING = "HOUSEKEEPING", "Housekeeping"
+    CONSTRAINTS = "CONSTRAINTS", "Trusted Constraints"
+    WORK_TABLES = "WORK_TABLES", "Clear Work Tables"
+    FOREIGN_KEYS = "FOREIGN_KEYS", "Recreate Foreign Keys"
 
 
 class AuditResult(models.TextChoices):
@@ -2826,3 +2831,172 @@ class PackManifest(models.Model):
 
     def __str__(self):
         return f"{self.pack_code} ({','.join(self.source_bu_codes or [])} -> {self.target_group_code})"
+
+
+# ── Phase 6 Extension (Stage 7): Advanced Business Unit Administration ───────
+
+
+class IntegrityIssueSeverity(models.TextChoices):
+    ERROR = "ERROR", "Error"
+    WARNING = "WARNING", "Warning"
+
+
+class IntegrityIssue(models.Model):
+    """Referential integrity or constraint validation error detected by Stage 7 checks."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    operation_job = models.ForeignKey(
+        BUAOperationJob,
+        on_delete=models.CASCADE,
+        related_name="integrity_issues",
+    )
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="integrity_issues",
+    )
+    entity_type = models.CharField(max_length=32, blank=True, default="")
+    entity_code = models.CharField(max_length=32, blank=True, default="")
+    table_or_object = models.CharField(max_length=80, db_index=True)
+    record_identifier = models.CharField(max_length=120, blank=True, default="")
+    expected_relationship = models.CharField(max_length=255)
+    actual_relationship = models.CharField(max_length=255)
+    description = models.TextField()
+    severity = models.CharField(
+        max_length=16,
+        choices=IntegrityIssueSeverity.choices,
+        default=IntegrityIssueSeverity.ERROR,
+        db_index=True,
+    )
+    recommended_correction = models.TextField(blank=True, default="")
+    is_resolved = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "severity", "table_or_object", "record_identifier"]
+        indexes = [
+            models.Index(fields=["operation_job", "severity"]),
+            models.Index(fields=["domain", "is_resolved", "created_at"]),
+        ]
+
+    def __str__(self):
+        return f"[{self.severity}] {self.table_or_object} ({self.record_identifier or self.entity_code})"
+
+
+class LocalizationObjectType(models.TextChoices):
+    FILTER = "FILTER", "Filter"
+    DOCUMENT_FORMAT = "DOCUMENT_FORMAT", "Document Format"
+    ROLE = "ROLE", "Role"
+    SYSTEM_DESCRIPTION = "SYSTEM_DESCRIPTION", "System Description"
+
+
+class LocalizationText(models.Model):
+    """Domain-scoped localized system descriptions supporting standard refresh vs custom preservation."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="localization_texts",
+    )
+    language_code = models.CharField(max_length=16, db_index=True)
+    object_type = models.CharField(
+        max_length=32,
+        choices=LocalizationObjectType.choices,
+        default=LocalizationObjectType.SYSTEM_DESCRIPTION,
+    )
+    object_key = models.CharField(max_length=80)
+    is_user_custom = models.BooleanField(default=False, db_index=True)
+    description = models.CharField(max_length=255)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="updated_localization_texts",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["language_code", "object_type", "object_key"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["domain", "language_code", "object_type", "object_key"],
+                name="uq_bua_localization_domain_lang_obj_key",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["domain", "language_code", "is_user_custom"]),
+        ]
+
+    def __str__(self):
+        return f"{self.language_code} | {self.object_type}:{self.object_key}"
+
+    def clean(self):
+        self.language_code = (self.language_code or "").strip()
+        self.object_key = (self.object_key or "").strip().upper()
+        self.description = (self.description or "").strip()
+        if not self.language_code:
+            raise ValidationError({"language_code": "Language code is required."})
+        if not self.object_key:
+            raise ValidationError({"object_key": "Object key is required."})
+        if not self.description:
+            raise ValidationError({"description": "Description text is required."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+
+class WorkTableCleanupPolicy(models.Model):
+    """Configurable retention policy for Clear Work Tables across BUA and registered ERP modules."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="work_table_policies",
+    )
+    business_unit = models.ForeignKey(
+        BusinessUnit,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="work_table_policies",
+    )
+    transfer_desk_days = models.PositiveSmallIntegerField(default=30, validators=[MinValueValidator(0), MaxValueValidator(3650)])
+    reconciliation_mgr_days = models.PositiveSmallIntegerField(default=30, validators=[MinValueValidator(0), MaxValueValidator(3650)])
+    control_desk_days = models.PositiveSmallIntegerField(default=30, validators=[MinValueValidator(0), MaxValueValidator(3650)])
+    control_desk_interface_days = models.PositiveSmallIntegerField(default=14, validators=[MinValueValidator(0), MaxValueValidator(3650)])
+    stale_session_days = models.PositiveSmallIntegerField(default=7, validators=[MinValueValidator(0), MaxValueValidator(3650)])
+    expired_lock_days = models.PositiveSmallIntegerField(default=7, validators=[MinValueValidator(0), MaxValueValidator(3650)])
+    draft_sync_days = models.PositiveSmallIntegerField(default=30, validators=[MinValueValidator(0), MaxValueValidator(3650)])
+    is_scheduled = models.BooleanField(default=False)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="work_table_policies",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["domain", "-updated_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["domain"],
+                condition=Q(business_unit__isnull=True),
+                name="uq_bua_work_policy_domain_default",
+            ),
+            models.UniqueConstraint(
+                fields=["domain", "business_unit"],
+                condition=Q(business_unit__isnull=False),
+                name="uq_bua_work_policy_domain_bu",
+            ),
+        ]
+
+    def __str__(self):
+        target = self.business_unit.code if self.business_unit_id else self.domain.code
+        return f"WorkTablePolicy({target})"

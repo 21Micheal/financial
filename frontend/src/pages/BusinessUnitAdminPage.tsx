@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   Trash2,
   Users,
+  Wrench,
   X,
 } from "lucide-react";
 import { clsx } from "../components/ui/clsx";
@@ -44,6 +45,7 @@ import { ArchiveWorkflowModal } from "../components/bua/ArchiveWorkflowModal";
 import { PackWorkflowModal } from "../components/bua/PackWorkflowModal";
 import { ConvertGroupToLiveModal } from "../components/bua/ConvertGroupToLiveModal";
 import { BusinessUnitDeleteModal } from "../components/bua/BusinessUnitDeleteModal";
+import { AdvancedAdminModal, type AdvancedTabKey } from "../components/bua/AdvancedAdminModal";
 import { useAuthStore } from "../store/authStore";
 import {
   buaAPI,
@@ -241,6 +243,19 @@ export default function BusinessUnitAdminPage() {
     code: string;
     name: string;
   } | null>(null);
+  const [advancedModal, setAdvancedModal] = useState<{
+    open: boolean;
+    tab: AdvancedTabKey;
+    scopeType: "DOMAIN" | "GROUP" | "BUSINESS_UNIT";
+    groupId: string;
+    buId: string;
+  }>({
+    open: false,
+    tab: "integrity",
+    scopeType: "DOMAIN",
+    groupId: "",
+    buId: "",
+  });
   const [sessionContext, setSessionContext] = useState<BUASessionContext | null>(null);
   const [domainAddressesModal, setDomainAddressesModal] = useState<{
     open: boolean;
@@ -741,6 +756,25 @@ export default function BusinessUnitAdminPage() {
           </button>
         )}
 
+        {dashboard?.permissions.can_access_advanced_admin && row.entity_type !== "DOMAIN" && (
+          <button
+            type="button"
+            onClick={() =>
+              setAdvancedModal({
+                open: true,
+                tab: "integrity",
+                scopeType: row.entity_type === "GROUP" ? "GROUP" : "BUSINESS_UNIT",
+                groupId: row.entity_type === "GROUP" ? row.id : row.group_id,
+                buId: row.entity_type === "BUSINESS_UNIT" ? row.id : "",
+              })
+            }
+            className="border border-[#C8CDD2] bg-white p-1.5 text-[#444746] hover:bg-[#F6F8FC] hover:text-[#287EAD]"
+            title="Advanced Administration Tools"
+          >
+            <Wrench className="h-3.5 w-3.5" />
+          </button>
+        )}
+
         {allowed.has("report") && (
           <button
             type="button"
@@ -1040,6 +1074,26 @@ export default function BusinessUnitAdminPage() {
                   >
                     <MapPin className="h-3.5 w-3.5 text-[#287EAD]" />
                     Addresses
+                  </button>
+                )}
+
+                {viewLevel !== "domains" && dashboard?.permissions.can_access_advanced_admin && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAdvancedModal({
+                        open: true,
+                        tab: "integrity",
+                        scopeType: viewLevel === "units" && selectedGroup ? "GROUP" : "DOMAIN",
+                        groupId: selectedGroup?.id || "",
+                        buId: "",
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 border border-[#C8CDD2] bg-white px-3 py-1.5 text-xs font-medium text-[#1F1F1F] hover:bg-[#F6F8FC]"
+                    title="Open Advanced Business Unit Administration"
+                  >
+                    <Wrench className="h-3.5 w-3.5 text-[#287EAD]" />
+                    Advanced
                   </button>
                 )}
 
@@ -1592,6 +1646,28 @@ export default function BusinessUnitAdminPage() {
         }}
         onError={(msg) => pushToast(msg, "error")}
       />
+
+      {/* Advanced Business Unit Administration Hub */}
+      {dashboard && (
+        <AdvancedAdminModal
+          open={advancedModal.open}
+          initialTab={advancedModal.tab}
+          organizationId={selectedOrgId || dashboard.selected_organization_id}
+          domain={dashboard.domain}
+          groups={dashboard.groups}
+          units={dashboard.groups.flatMap((g) => g.business_units)}
+          permissions={dashboard.permissions}
+          initialScopeType={advancedModal.scopeType}
+          initialGroupId={advancedModal.groupId}
+          initialBuId={advancedModal.buId}
+          onClose={() => setAdvancedModal((prev) => ({ ...prev, open: false }))}
+          onSuccess={(msg) => {
+            pushToast(msg, "success");
+            void fetchDashboard();
+          }}
+          onError={(msg) => pushToast(msg, "error")}
+        />
+      )}
 
       {/* Contextual Action Info Modal (Phase 8 Report placeholder) */}
       {actionModal && (

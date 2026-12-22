@@ -303,6 +303,14 @@ export interface BUAPermissions {
   can_pack_bu?: boolean
   can_convert_store_group?: boolean
   can_delete_bu?: boolean
+  can_access_advanced_admin?: boolean
+  can_check_referential_integrity?: boolean
+  can_enable_trusted_constraints?: boolean
+  can_clear_work_tables?: boolean
+  can_perform_housekeeping?: boolean
+  can_update_base_language?: boolean
+  can_amend_base_language?: boolean
+  can_recreate_foreign_keys?: boolean
   can_configure_ssc: boolean
   can_view_jobs: boolean
   can_view_audit: boolean
@@ -1458,6 +1466,104 @@ export const buaAPI = {
       comment?: string
     },
   ) => apiClient.post<BUADeleteResult>(`/bua/business-units/${buId}/delete/confirm/`, payload),
+
+  // Stage 7 — Advanced Business Unit Administration
+  runReferentialIntegrityCheck: (payload: {
+    organization_id?: string
+    scope_type: 'DOMAIN' | 'GROUP' | 'BUSINESS_UNIT'
+    group_id?: string | null
+    business_unit_id?: string | null
+    auto_flag_sync?: boolean
+    comment?: string
+  }) => apiClient.post<BUAIntegrityCheckResult>('/bua/advanced/referential-integrity/', payload),
+
+  getIntegrityIssues: (jobId: string, params?: { organization_id?: string; severity?: string }) =>
+    apiClient.get<BUAIntegrityIssuesResponse>(`/bua/jobs/${jobId}/integrity-issues/`, { params }),
+
+  inspectTrustedConstraints: (params?: { organization_id?: string }) =>
+    apiClient.get<BUAConstraintsInspection>('/bua/advanced/trusted-constraints/', { params }),
+
+  enableTrustedConstraints: (payload: { organization_id?: string; comment?: string }) =>
+    apiClient.post<BUAConstraintsValidationResult>('/bua/advanced/trusted-constraints/', payload),
+
+  previewClearWorkTables: (params?: { organization_id?: string; business_unit_id?: string }) =>
+    apiClient.get<BUAWorkTablesPreview>('/bua/advanced/work-tables/clear/', { params }),
+
+  executeClearWorkTables: (payload: {
+    organization_id?: string
+    business_unit_id?: string | null
+    dry_run?: boolean
+    confirm_execute?: boolean
+    selected_keys?: string[]
+    comment?: string
+    transfer_desk_days?: number
+    reconciliation_mgr_days?: number
+    control_desk_days?: number
+    control_desk_interface_days?: number
+    stale_session_days?: number
+    expired_lock_days?: number
+    draft_sync_days?: number
+    is_scheduled?: boolean
+  }) => apiClient.post<BUAWorkTablesExecutionResult>('/bua/advanced/work-tables/clear/', payload),
+
+  previewHousekeeping: (params?: { organization_id?: string }) =>
+    apiClient.get<BUAHousekeepingPreview>('/bua/advanced/housekeeping/', { params }),
+
+  executeHousekeeping: (payload: {
+    organization_id?: string
+    selected_keys?: string[]
+    comment?: string
+  }) => apiClient.post<BUAHousekeepingResult>('/bua/advanced/housekeeping/', payload),
+
+  previewAmendBaseLanguage: (params?: { organization_id?: string; target_language_code?: string }) =>
+    apiClient.get<BUABaseLanguagePreview>('/bua/advanced/language/amend-base/', { params }),
+
+  amendBaseLanguage: (payload: {
+    organization_id?: string
+    language_code: string
+    language_description?: string
+    propagate_to_units?: boolean
+    confirm_change: boolean
+    comment?: string
+  }) => apiClient.post<BUABaseLanguageResult>('/bua/advanced/language/amend-base/', payload),
+
+  listLocalizationTexts: (params?: { organization_id?: string; language_code?: string }) =>
+    apiClient.get<{
+      domain_language_code: string
+      domain_language_description: string
+      results: BUALocalizationText[]
+    }>('/bua/advanced/language/descriptions/', { params }),
+
+  saveLocalizationText: (payload: {
+    organization_id?: string
+    language_code?: string
+    object_type: 'FILTER' | 'DOCUMENT_FORMAT' | 'ROLE' | 'SYSTEM_DESCRIPTION'
+    object_key: string
+    description: string
+    is_user_custom: boolean
+  }) => apiClient.post<BUALocalizationText>('/bua/advanced/language/descriptions/', payload),
+
+  updateBaseLanguageDescriptions: (payload: {
+    organization_id?: string
+    target_language_code?: string
+    overwrite_custom?: boolean
+    confirm_overwrite?: boolean
+    preview?: boolean
+    comment?: string
+  }) => apiClient.post<BUAUpdateDescriptionsResponse>('/bua/advanced/language/update-descriptions/', payload),
+
+  inspectForeignKeys: (params?: {
+    organization_id?: string
+    scope_type?: 'DOMAIN' | 'BUSINESS_UNIT'
+    business_unit_id?: string
+  }) => apiClient.get<BUAForeignKeysResult>('/bua/advanced/foreign-keys/recreate/', { params }),
+
+  recreateForeignKeys: (payload: {
+    organization_id?: string
+    scope_type: 'DOMAIN' | 'BUSINESS_UNIT'
+    business_unit_id?: string | null
+    comment?: string
+  }) => apiClient.post<BUAForeignKeysResult>('/bua/advanced/foreign-keys/recreate/', payload),
 }
 
 export type BUASyncStatus =
@@ -1800,4 +1906,223 @@ export interface BUADeleteResult {
   group_code: string
   backup_reference: string
   job_id: string
+}
+
+export interface BUAIntegrityIssue {
+  id: string
+  entity_type: string
+  entity_code: string
+  table_or_object: string
+  record_identifier: string
+  expected_relationship: string
+  actual_relationship: string
+  description: string
+  severity: 'ERROR' | 'WARNING'
+  recommended_correction: string
+  is_resolved: boolean
+  created_at: string
+}
+
+export interface BUAIntegrityCheckResult {
+  job_id: string
+  status: string
+  scope_type: string
+  entity_code: string
+  checks_executed: number
+  error_count: number
+  warning_count: number
+  total_issues: number
+  flagged_sync_units: string[]
+  adapters: Array<{ module_key: string; module_label: string; implemented: boolean; issues: number }>
+}
+
+export interface BUAIntegrityIssuesResponse {
+  job_id: string
+  operation_type: string
+  status: string
+  summary: Record<string, unknown>
+  issues: BUAIntegrityIssue[]
+}
+
+export interface BUAConstraintsInspection {
+  database_vendor: string
+  total_constraints: number
+  trusted_count: number
+  untrusted_count: number
+  constraints: Array<{
+    table_name: string
+    constraint_name: string
+    constraint_type: string
+    is_trusted: boolean
+    definition: string
+  }>
+  untrusted: Array<{
+    table_name: string
+    constraint_name: string
+    constraint_type: string
+    is_trusted: boolean
+    definition: string
+  }>
+}
+
+export interface BUAConstraintsValidationResult extends BUAConstraintsInspection {
+  job_id: string
+  status: string
+  newly_validated: string[]
+  failed_validations: Array<Record<string, unknown>>
+}
+
+export interface BUAWorkTablePolicy {
+  id: string
+  domain_id: string
+  business_unit_id: string | null
+  transfer_desk_days: number
+  reconciliation_mgr_days: number
+  control_desk_days: number
+  control_desk_interface_days: number
+  stale_session_days: number
+  expired_lock_days: number
+  draft_sync_days: number
+  is_scheduled: boolean
+  last_run_at: string | null
+}
+
+export interface BUAWorkTableCategory {
+  key: string
+  label: string
+  policy_field: string
+  retention_days: number
+  implemented: boolean
+  eligible_count: number | null
+  note: string
+}
+
+export interface BUAWorkTablesPreview {
+  scope_type: string
+  business_unit_code: string
+  policy: BUAWorkTablePolicy
+  total_eligible: number
+  categories: BUAWorkTableCategory[]
+}
+
+export interface BUAWorkTablesExecutionResult {
+  dry_run: boolean
+  executed: boolean
+  job_id?: string
+  status?: string
+  total_deleted?: number
+  total_eligible?: number
+  policy: BUAWorkTablePolicy
+  categories?: BUAWorkTableCategory[]
+  results?: Array<{ key: string; label: string; implemented: boolean; deleted: number | null }>
+}
+
+export interface BUAHousekeepingPreview {
+  domain_code: string
+  tasks: Array<{
+    key: string
+    label: string
+    description: string
+    implemented: boolean
+    pending_count: number | null
+  }>
+}
+
+export interface BUAHousekeepingResult {
+  job_id: string
+  status: string
+  total_processed: number
+  tasks: Array<{
+    key: string
+    label: string
+    implemented: boolean
+    processed: number | null
+    detail: string
+  }>
+}
+
+export interface BUABaseLanguagePreview {
+  current_language_code: string
+  current_language_description: string
+  target_language_code: string
+  supported_languages: Array<{ code: string; description: string }>
+  impact: {
+    groups_count: number
+    business_units_count: number
+    existing_custom_descriptions: number
+    target_language_existing_rows: number
+  }
+}
+
+export interface BUABaseLanguageResult {
+  job_id: string
+  language_code: string
+  language_description: string
+  propagated_groups: number
+  propagated_units: number
+}
+
+export interface BUALocalizationText {
+  id: string
+  language_code: string
+  object_type: 'FILTER' | 'DOCUMENT_FORMAT' | 'ROLE' | 'SYSTEM_DESCRIPTION'
+  object_key: string
+  is_user_custom: boolean
+  description: string
+  updated_at: string
+}
+
+export interface BUAUpdateDescriptionsResponse {
+  job_id?: string
+  status?: string
+  language_code: string
+  overwrite_custom: boolean
+  counts?: {
+    to_create: number
+    to_update_standard: number
+    custom_preserved: number
+    custom_to_overwrite: number
+    total_catalog: number
+  }
+  preview?: Array<{
+    object_type: string
+    object_key: string
+    current_description: string | null
+    standard_description: string
+    is_user_custom: boolean
+    planned_action: string
+  }>
+  created?: number
+  updated_standard?: number
+  overwritten_custom?: number
+  preserved_custom?: number
+}
+
+export interface BUAForeignKeysResult {
+  job_id?: string
+  status?: string
+  scope_type: string
+  target_code: string
+  database_vendor: string
+  total_expected: number
+  present_count: number
+  missing_count: number
+  foreign_keys: Array<{
+    model: string
+    table_name: string
+    column_name: string
+    target_table: string
+    target_column: string
+    fk_present: boolean
+    index_present: boolean
+  }>
+  missing_foreign_keys: Array<{
+    model: string
+    table_name: string
+    column_name: string
+    target_table: string
+    target_column: string
+  }>
+  recreated?: string[]
+  failed?: Array<Record<string, unknown>>
 }

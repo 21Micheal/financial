@@ -77,6 +77,17 @@ from .views_delete import (
     BusinessUnitDeleteAssessView,
     BusinessUnitDeleteConfirmView,
 )
+from .views_advanced import (
+    AmendBaseLanguageView,
+    ClearWorkTablesView,
+    HousekeepingView,
+    IntegrityIssuesView,
+    LocalizationTextView,
+    RecreateForeignKeysView,
+    ReferentialIntegrityView,
+    TrustedConstraintsView,
+    UpdateBaseLanguageDescriptionsView,
+)
 
 urlpatterns = [
     path("dashboard/", BUADashboardView.as_view(), name="bua-dashboard"),
@@ -219,5 +230,15 @@ urlpatterns = [
         BusinessUnitDeleteConfirmView.as_view(),
         name="bua-bu-delete-confirm",
     ),
+    # Stage 7 — Advanced Administration
+    path("advanced/referential-integrity/", ReferentialIntegrityView.as_view(), name="bua-adv-referential-integrity"),
+    path("jobs/<uuid:job_id>/integrity-issues/", IntegrityIssuesView.as_view(), name="bua-job-integrity-issues"),
+    path("advanced/trusted-constraints/", TrustedConstraintsView.as_view(), name="bua-adv-trusted-constraints"),
+    path("advanced/work-tables/clear/", ClearWorkTablesView.as_view(), name="bua-adv-clear-work-tables"),
+    path("advanced/housekeeping/", HousekeepingView.as_view(), name="bua-adv-housekeeping"),
+    path("advanced/language/amend-base/", AmendBaseLanguageView.as_view(), name="bua-adv-amend-base-language"),
+    path("advanced/language/descriptions/", LocalizationTextView.as_view(), name="bua-adv-localization-texts"),
+    path("advanced/language/update-descriptions/", UpdateBaseLanguageDescriptionsView.as_view(), name="bua-adv-update-base-lang"),
+    path("advanced/foreign-keys/recreate/", RecreateForeignKeysView.as_view(), name="bua-adv-recreate-fks"),
     path("audit-logs/", BUAAuditLogListView.as_view(), name="bua-audit-logs"),
 ]
