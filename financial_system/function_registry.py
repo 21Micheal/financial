@@ -217,15 +217,38 @@ def _user_has_permissions(caps: dict[str, bool], required: tuple[str, ...]) -> b
     return all(bool(caps.get(perm)) for perm in required)
 
 
+def _match_score(fn: ERPFunctionDef, q: str) -> int | None:
+    """Rank search specificity: exact code/name/alias first, never matching prose descriptions."""
+    code = fn.lookup_code.lower()
+    fn_id = fn.function_id.lower()
+    name = fn.name.lower()
+    aliases = [a.lower() for a in fn.aliases]
+
+    if code == q or fn_id == q:
+        return 0
+    if name == q or any(a == q for a in aliases):
+        return 1
+    if code.startswith(q):
+        return 2
+    if name.startswith(q) or any(a.startswith(q) for a in aliases):
+        return 3
+    words = [w for text in (name, *aliases) for w in text.replace("-", " ").replace("&", " ").split()]
+    if any(w.startswith(q) for w in words):
+        return 4
+    if q in name or any(q in a for a in aliases):
+        return 5
+    return None
+
+
 def list_authorized_functions(user, *, query: str = "", module: str = "", include_inactive: bool = False) -> list[dict]:
-    """Return canonical ERP functions accessible to `user`, filterable by name, lookup code, or alias."""
+    """Return canonical ERP functions accessible to `user`, ranked with exact matches first."""
     caps = user_capability_map(user)
     q = (query or "").strip().lower()
     mod = (module or "").strip().lower()
 
-    results = []
+    scored_results: list[tuple[int, int, dict]] = []
     seen_codes: set[str] = set()
-    for fn in ERP_FUNCTIONS:
+    for idx, fn in enumerate(ERP_FUNCTIONS):
         if fn.lookup_code in seen_codes:
             continue
         seen_codes.add(fn.lookup_code)
@@ -235,15 +258,20 @@ def list_authorized_functions(user, *, query: str = "", module: str = "", includ
             continue
         if mod and fn.module.lower() != mod:
             continue
+        score = 0
         if q:
-            haystack = " ".join([fn.name, fn.lookup_code, fn.description, *fn.aliases]).lower()
-            if q not in haystack:
+            matched_score = _match_score(fn, q)
+            if matched_score is None:
                 continue
+            score = matched_score
         item = asdict(fn)
         item["aliases"] = list(fn.aliases)
         item["required_permissions"] = list(fn.required_permissions)
-        results.append(item)
-    return results
+        scored_results.append((score, idx, item))
+
+    if q:
+        scored_results.sort(key=lambda entry: (entry[0], entry[1]))
+    return [entry[2] for entry in scored_results]
 
 
 def resolve_function_lookup(user, code_or_name: str) -> dict | None:

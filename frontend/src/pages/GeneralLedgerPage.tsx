@@ -65,7 +65,7 @@ export default function GeneralLedgerPage() {
         .filter((f) => f.show_in_sidebar)
         .map((fn) => ({
           id: fn.function_id,
-          label: `${fn.name} (${fn.lookup_code})`,
+          label: fn.name,
           icon: iconForFunction(fn.function_id),
         })),
     [functions],

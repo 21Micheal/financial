@@ -159,7 +159,7 @@ export default function ReportingPage() {
   };
 
   const navItems: BUANavItem[] = [
-    { id: "report-models", label: "Report Models (RMD)", icon: <FileBarChart2 className="h-4 w-4" /> },
+    { id: "report-models", label: "Report Models", icon: <FileBarChart2 className="h-4 w-4" /> },
   ];
 
   return (

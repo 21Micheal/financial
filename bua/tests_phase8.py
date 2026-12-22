@@ -230,6 +230,19 @@ class BUAPhase8ReportAndSearchTests(TestCase):
         self.assertEqual(les_lookup.status_code, 200)
         self.assertEqual(les_lookup.json()["canonical_route"], "/gl/setup/ledger-setup")
 
+        # Partial query "les" must return LES first and NOT falsely match prose description words like "Lifecycles"
+        les_query = self.client.get("/api/v1/erp/functions/", {"q": "les"})
+        self.assertEqual(les_query.status_code, 200)
+        les_codes = [fn["lookup_code"] for fn in les_query.json()["results"]]
+        self.assertEqual(les_codes[0], "LES")
+        self.assertNotIn("BUA", les_codes)
+
+        # Query "ledger" ranks prefix/exact matches before secondary word matches
+        ledger_query = self.client.get("/api/v1/erp/functions/", {"q": "ledger"})
+        self.assertEqual(ledger_query.status_code, 200)
+        ledger_codes = [fn["lookup_code"] for fn in ledger_query.json()["results"]]
+        self.assertTrue(all(c in ledger_codes[:4] for c in ("LGA", "LGB", "LES")))
+
         # Financial user does NOT have can_view_bua_history -> BUH must be excluded
         self.client.force_authenticate(user=self.finance_a)
         fin_search = self.client.get("/api/v1/erp/functions/", {"q": "History"})

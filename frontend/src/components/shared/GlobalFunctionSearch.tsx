@@ -41,14 +41,19 @@ export function GlobalFunctionSearch({ businessUnitId, compact = false, darkSurf
     return () => document.removeEventListener("mousedown", onClickOutside);
   }, []);
 
+  const trimmedQuery = query.trim();
+  const hasQuery = trimmedQuery.length > 0;
+
   useEffect(() => {
-    if (!open) return;
+    if (!open || !hasQuery) {
+      setResults([]);
+      setActiveIdx(0);
+      return;
+    }
     let active = true;
     const timer = window.setTimeout(async () => {
       try {
-        const { data } = await erpRegistryAPI.listFunctions(
-          query.trim() ? { q: query.trim() } : undefined,
-        );
+        const { data } = await erpRegistryAPI.listFunctions({ q: trimmedQuery });
         if (active) {
           setResults(data.results || []);
           setActiveIdx(0);
@@ -61,7 +66,7 @@ export function GlobalFunctionSearch({ businessUnitId, compact = false, darkSurf
       active = false;
       window.clearTimeout(timer);
     };
-  }, [query, open]);
+  }, [trimmedQuery, hasQuery, open]);
 
   const navigateToFunction = (fn: ERPFunctionEntry) => {
     setOpen(false);
@@ -103,12 +108,11 @@ export function GlobalFunctionSearch({ businessUnitId, compact = false, darkSurf
               inputRef.current?.blur();
             }
           }}
-          placeholder="Function search (e.g. LES, LGB, RMD)..."
           aria-label="Global ERP function search"
           className={
             darkSurface
-              ? "w-full border border-white/30 bg-white/15 py-1.5 pl-8 pr-10 text-xs text-white placeholder:text-white/75 focus:bg-white focus:text-[#1F1F1F] focus:placeholder:text-[#5F6368] focus:outline-none"
-              : "w-full border border-[#DDE3EA] bg-white py-1.5 pl-8 pr-10 text-xs text-[#1F1F1F] placeholder:text-[#5F6368] focus:border-[#287EAD] focus:outline-none"
+              ? "w-full border border-white/30 bg-white/15 py-1.5 pl-8 pr-12 text-xs text-white focus:bg-white focus:text-[#1F1F1F] focus:outline-none"
+              : "w-full border border-[#DDE3EA] bg-white py-1.5 pl-8 pr-12 text-xs text-[#1F1F1F] focus:border-[#287EAD] focus:outline-none"
           }
         />
         <span
@@ -122,10 +126,10 @@ export function GlobalFunctionSearch({ businessUnitId, compact = false, darkSurf
         </span>
       </div>
 
-      {open && (
+      {open && hasQuery && (
         <div className="absolute right-0 z-50 mt-1 max-h-80 w-96 overflow-y-auto border border-[#C8CDD2] bg-white text-left text-xs shadow-xl">
           {results.length === 0 ? (
-            <div className="px-4 py-3 text-[#5F6368]">No accessible ERP function matched "{query}".</div>
+            <div className="px-4 py-3 text-[#5F6368]">No accessible ERP function matched "{trimmedQuery}".</div>
           ) : (
             <ul className="divide-y divide-[#E3E8EF]">
               {results.map((fn, idx) => (
