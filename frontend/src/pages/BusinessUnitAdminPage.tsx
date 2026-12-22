@@ -5,6 +5,7 @@ import {
   Archive,
   ArrowLeft,
   ArrowRightLeft,
+  ArrowUpRight,
   Building2,
   ChevronRight,
   Columns3,
@@ -15,6 +16,7 @@ import {
   Globe,
   History,
   MapPin,
+  Package,
   Pencil,
   Plus,
   RefreshCw,
@@ -38,6 +40,8 @@ import { BusinessUnitMoveModal } from "../components/bua/BusinessUnitMoveModal";
 import { AddressMasterModal } from "../components/bua/AddressMasterModal";
 import { SyncWorkflowModal } from "../components/bua/SyncWorkflowModal";
 import { ArchiveWorkflowModal } from "../components/bua/ArchiveWorkflowModal";
+import { PackWorkflowModal } from "../components/bua/PackWorkflowModal";
+import { ConvertGroupToLiveModal } from "../components/bua/ConvertGroupToLiveModal";
 import { useAuthStore } from "../store/authStore";
 import {
   buaAPI,
@@ -224,6 +228,12 @@ export default function BusinessUnitAdminPage() {
     code: string;
     name: string;
   } | null>(null);
+  const [packTarget, setPackTarget] = useState<{
+    entityType: "GROUP" | "BUSINESS_UNIT";
+    sourceGroup: BUAGroupNode;
+    initialUnit?: BUABusinessUnitNode;
+  } | null>(null);
+  const [convertLiveGroup, setConvertLiveGroup] = useState<BUAGroupNode | null>(null);
   const [sessionContext, setSessionContext] = useState<BUASessionContext | null>(null);
   const [domainAddressesModal, setDomainAddressesModal] = useState<{
     open: boolean;
@@ -671,6 +681,39 @@ export default function BusinessUnitAdminPage() {
           >
             <Archive className="h-3 w-3" />
             <span>Archive</span>
+          </button>
+        )}
+
+        {allowed.has("pack") && row.entity_type !== "DOMAIN" && (
+          <button
+            type="button"
+            onClick={() => {
+              if (row.entity_type === "GROUP") {
+                setPackTarget({ entityType: "GROUP", sourceGroup: row });
+              } else {
+                const parentGrp = dashboard?.groups.find((g) => g.id === row.group_id);
+                if (parentGrp) {
+                  setPackTarget({ entityType: "BUSINESS_UNIT", sourceGroup: parentGrp, initialUnit: row });
+                }
+              }
+            }}
+            className="inline-flex items-center gap-1 border border-[#C8CDD2] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1F1F1F] hover:bg-[#F6F8FC]"
+            title="Pack Business Unit(s) into Store / Packed Store"
+          >
+            <Package className="h-3 w-3" />
+            <span>Pack</span>
+          </button>
+        )}
+
+        {allowed.has("convert_to_live") && row.entity_type === "GROUP" && (
+          <button
+            type="button"
+            onClick={() => setConvertLiveGroup(row)}
+            className="inline-flex items-center gap-1 border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+            title="Convert Store / Packed Store Group to Live"
+          >
+            <ArrowUpRight className="h-3 w-3" />
+            <span>Convert to Live</span>
           </button>
         )}
 
@@ -1479,6 +1522,34 @@ export default function BusinessUnitAdminPage() {
         target={archiveTarget}
         organizationId={selectedOrgId || dashboard?.selected_organization_id}
         onClose={() => setArchiveTarget(null)}
+        onSuccess={(msg) => {
+          pushToast(msg, "success");
+          void fetchDashboard();
+        }}
+        onError={(msg) => pushToast(msg, "error")}
+      />
+
+      {/* Pack Workflow Modal */}
+      <PackWorkflowModal
+        open={Boolean(packTarget)}
+        target={packTarget}
+        storeGroups={(dashboard?.groups || []).filter(
+          (g) => g.group_type === "STORE" || g.group_type === "PACKED_STORE",
+        )}
+        organizationId={selectedOrgId || dashboard?.selected_organization_id}
+        onClose={() => setPackTarget(null)}
+        onSuccess={(msg) => {
+          pushToast(msg, "success");
+          void fetchDashboard();
+        }}
+        onError={(msg) => pushToast(msg, "error")}
+      />
+
+      {/* Store-to-Live Group Conversion Modal */}
+      <ConvertGroupToLiveModal
+        open={Boolean(convertLiveGroup)}
+        group={convertLiveGroup}
+        onClose={() => setConvertLiveGroup(null)}
         onSuccess={(msg) => {
           pushToast(msg, "success");
           void fetchDashboard();

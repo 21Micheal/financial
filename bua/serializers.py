@@ -28,6 +28,7 @@ from .models import (
     CurrencyPeriodRate,
     DataAccessGroup,
     DataAccessGroupMember,
+    PackManifest,
     DateFormatChoice,
     Domain,
     FinancialCalendar,
@@ -179,6 +180,8 @@ class BusinessUnitNodeSerializer(serializers.ModelSerializer):
             obj.is_live_environment or obj.archive_designation == ArchiveDesignation.ARCHIVE
         ):
             actions.append("archive")
+        if caps.get("can_pack_bu") and obj.is_live_environment and obj.archive_designation != ArchiveDesignation.ARCHIVE:
+            actions.append("pack")
         if caps.get("can_generate_report"):
             actions.append("report")
         return actions
@@ -284,6 +287,10 @@ class BusinessUnitGroupNodeSerializer(serializers.ModelSerializer):
             actions.append("put_online")
         if caps.get("can_synchronize_bu"):
             actions.append("synchronize")
+        if caps.get("can_pack_bu") and obj.group_type == GroupType.LIVE:
+            actions.append("pack")
+        if caps.get("can_convert_store_group") and obj.group_type in (GroupType.STORE, GroupType.PACKED_STORE):
+            actions.append("convert_to_live")
         if caps.get("can_generate_report"):
             actions.append("report")
         return actions
@@ -1440,4 +1447,59 @@ def serialize_archive_job(job: ArchiveJob) -> dict:
         "started_at": job.started_at.isoformat() if job.started_at else None,
         "completed_at": job.completed_at.isoformat() if job.completed_at else None,
         "created_at": job.created_at.isoformat(),
+    }
+
+
+# ── Stage 5: Packing & Store-to-Live Conversion Serializers ──────────────────
+
+
+class PackRequestSerializer(serializers.Serializer):
+    source_group_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    source_bu_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        default=list,
+    )
+    target_group_id = serializers.UUIDField()
+    suppress_transactions = serializers.BooleanField(required=False, default=False)
+    reporting_backup_set = serializers.BooleanField(required=False, default=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    execute_inline = serializers.BooleanField(required=False, default=False)
+
+
+class ConvertStoreToLiveSerializer(serializers.Serializer):
+    confirm_convert = serializers.BooleanField(required=False, default=False)
+    comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+def serialize_pack_manifest(m: PackManifest) -> dict:
+    return {
+        "id": str(m.id),
+        "operation_job": BUAOperationJobSerializer(m.operation_job).data,
+        "domain_id": str(m.domain_id),
+        "source_group_id": str(m.source_group_id) if m.source_group_id else None,
+        "source_bu_id": str(m.source_bu_id) if m.source_bu_id else None,
+        "target_group_id": str(m.target_group_id) if m.target_group_id else None,
+        "target_group_type": m.target_group_type,
+        "target_group_type_display": m.get_target_group_type_display(),
+        "pack_code": m.pack_code,
+        "source_group_code": m.source_group_code,
+        "source_bu_codes": m.source_bu_codes,
+        "target_group_code": m.target_group_code,
+        "packed_bu_ids": m.packed_bu_ids,
+        "suppress_transactions": m.suppress_transactions,
+        "reporting_backup_set": m.reporting_backup_set,
+        "reporting_backup_snapshot": m.reporting_backup_snapshot,
+        "domain_snapshot": m.domain_snapshot,
+        "included_categories": m.included_categories,
+        "excluded_categories": m.excluded_categories,
+        "objects_copied": m.objects_copied,
+        "objects_skipped": m.objects_skipped,
+        "unit_results": m.unit_results_json,
+        "schema_version": m.schema_version,
+        "erp_version": m.erp_version,
+        "comment": m.comment,
+        "requested_by_email": m.requested_by.email if m.requested_by_id else "system",
+        "created_at": m.created_at.isoformat(),
+        "completed_at": m.completed_at.isoformat() if m.completed_at else None,
     }

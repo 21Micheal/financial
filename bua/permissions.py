@@ -68,6 +68,8 @@ def user_capability_map(user) -> dict[str, bool]:
         "can_switch_off_archive_auditing": role == Role.PLATFORM_ADMIN,
         "can_view_archive_history": role in READ_ROLES,
         "can_view_archive_failures": role in {Role.PLATFORM_ADMIN, Role.ADMIN, Role.AUDITOR},
+        "can_pack_bu": is_admin,
+        "can_convert_store_group": is_admin,
         "can_configure_ssc": is_admin,
         "can_view_jobs": role in READ_ROLES,
         "can_view_audit": role in {Role.PLATFORM_ADMIN, Role.ADMIN, Role.AUDITOR},

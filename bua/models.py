@@ -98,6 +98,8 @@ class AuditEntityType(models.TextChoices):
     SSC = "SSC", "SSC Control"
     SYNCHRONIZATION = "SYNCHRONIZATION", "Synchronization"
     ARCHIVE = "ARCHIVE", "Business Unit Archive"
+    PACK = "PACK", "Business Unit Pack"
+    CONVERT_GROUP = "CONVERT_GROUP", "Convert Store Group to Live"
 
 
 class OperationLockType(models.TextChoices):
@@ -2736,3 +2738,91 @@ class ArchivedRecordTrace(models.Model):
 
     def __str__(self):
         return f"{self.category_key}:{self.original_reference or self.original_record_id} ({self.source_bu_code} -> {self.archive_bu_code})"
+
+
+# ── Phase 6 Extension (Stage 5): Packing & Store-to-Live Conversion ──────────
+
+
+class PackManifest(models.Model):
+    """Manifest & Domain snapshot captured when packing Live Business Unit(s) into Store / Packed Store."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    operation_job = models.OneToOneField(
+        BUAOperationJob,
+        on_delete=models.CASCADE,
+        related_name="pack_manifest",
+    )
+    organization = models.ForeignKey(
+        "licensing.ClientOrganization",
+        on_delete=models.PROTECT,
+        related_name="bua_pack_manifests",
+    )
+    domain = models.ForeignKey(
+        Domain,
+        on_delete=models.PROTECT,
+        related_name="pack_manifests",
+    )
+    source_group = models.ForeignKey(
+        BusinessUnitGroup,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="outgoing_pack_manifests",
+    )
+    source_bu = models.ForeignKey(
+        BusinessUnit,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="outgoing_pack_manifests",
+    )
+    target_group = models.ForeignKey(
+        BusinessUnitGroup,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="incoming_pack_manifests",
+    )
+    target_group_type = models.CharField(max_length=20, choices=GroupType.choices)
+    pack_code = models.CharField(max_length=40, db_index=True)
+    source_group_code = models.CharField(max_length=20, blank=True, default="")
+    source_bu_codes = models.JSONField(default=list, blank=True)
+    target_group_code = models.CharField(max_length=20, blank=True, default="")
+    packed_bu_ids = models.JSONField(default=list, blank=True)
+
+    suppress_transactions = models.BooleanField(default=False)
+    reporting_backup_set = models.BooleanField(default=False)
+    reporting_backup_snapshot = models.JSONField(default=dict, blank=True)
+    domain_snapshot = models.JSONField(default=dict, blank=True)
+
+    included_categories = models.JSONField(default=list, blank=True)
+    excluded_categories = models.JSONField(default=list, blank=True)
+    objects_copied = models.PositiveIntegerField(default=0)
+    objects_skipped = models.PositiveIntegerField(default=0)
+    unit_results_json = models.JSONField(default=list, blank=True)
+
+    schema_version = models.CharField(max_length=32, default="1.0")
+    erp_version = models.CharField(max_length=48, default="FSE-ERP-BUA-6")
+    comment = models.CharField(max_length=255, blank=True, default="")
+
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="requested_pack_manifests",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["domain", "pack_code"], name="uq_bua_pack_manifest_domain_code"),
+        ]
+        indexes = [
+            models.Index(fields=["domain", "target_group_code", "created_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.pack_code} ({','.join(self.source_bu_codes or [])} -> {self.target_group_code})"

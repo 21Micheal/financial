@@ -300,6 +300,8 @@ export interface BUAPermissions {
   can_switch_off_archive_auditing?: boolean
   can_view_archive_history?: boolean
   can_view_archive_failures?: boolean
+  can_pack_bu?: boolean
+  can_convert_store_group?: boolean
   can_configure_ssc: boolean
   can_view_jobs: boolean
   can_view_audit: boolean
@@ -1413,6 +1415,34 @@ export const buaAPI = {
       '/bua/archive/failure-reasons/',
       { params },
     ),
+
+  listPackManifests: (params?: { organization_id?: string; target_group_id?: string }) =>
+    apiClient.get<{ results: BUAPackManifest[] }>('/bua/pack/manifests/', { params }),
+
+  validatePack: (payload: {
+    source_group_id?: string | null
+    source_bu_ids?: string[]
+    target_group_id: string
+    suppress_transactions?: boolean
+    reporting_backup_set?: boolean
+  }) => apiClient.post<BUAPackValidationResponse>('/bua/pack/validate/', payload),
+
+  executePack: (payload: {
+    source_group_id?: string | null
+    source_bu_ids?: string[]
+    target_group_id: string
+    suppress_transactions?: boolean
+    reporting_backup_set?: boolean
+    comment?: string
+  }) => apiClient.post<BUAPackManifest>('/bua/pack/execute/', payload),
+
+  validateConvertToLive: (groupId: string) =>
+    apiClient.get<BUAConvertToLiveValidation>(`/bua/groups/${groupId}/convert-to-live/validate/`),
+
+  convertStoreToLive: (
+    groupId: string,
+    payload: { confirm_convert: boolean; comment?: string },
+  ) => apiClient.post<BUAConvertToLiveResult>(`/bua/groups/${groupId}/convert-to-live/`, payload),
 }
 
 export type BUASyncStatus =
@@ -1624,4 +1654,83 @@ export interface BUAArchiveFailureReason {
   failure_reason: string
   is_active_latest: boolean
   created_at: string
+}
+
+export interface BUAPackValidationResponse {
+  valid: boolean
+  issues: string[]
+  warnings: string[]
+  source_group: { id: string; code: string; name: string }
+  target_group: {
+    id: string
+    code: string
+    name: string
+    group_type: BUAGroupType
+    group_type_display: string
+  }
+  source_units: Array<{ id: string; code: string; name: string; has_posted_transactions: boolean }>
+  storage_architecture_note: string
+}
+
+export interface BUAPackManifest {
+  id: string
+  operation_job: BUAOperationJob
+  domain_id: string
+  source_group_id: string | null
+  source_bu_id: string | null
+  target_group_id: string | null
+  target_group_type: BUAGroupType
+  target_group_type_display: string
+  pack_code: string
+  source_group_code: string
+  source_bu_codes: string[]
+  target_group_code: string
+  packed_bu_ids: string[]
+  suppress_transactions: boolean
+  reporting_backup_set: boolean
+  reporting_backup_snapshot: Record<string, unknown>
+  domain_snapshot: Record<string, unknown>
+  included_categories: string[]
+  excluded_categories: string[]
+  objects_copied: number
+  objects_skipped: number
+  unit_results: Array<{
+    source_bu_id: string
+    source_code: string
+    packed_bu_id: string
+    packed_code: string
+    status: BUAConnectionStatus
+    objects_copied: number
+    objects_skipped: number
+  }>
+  schema_version: string
+  erp_version: string
+  comment: string
+  requested_by_email: string
+  created_at: string
+  completed_at: string | null
+}
+
+export interface BUAConvertToLiveValidation {
+  group: {
+    id: string
+    code: string
+    name: string
+    group_type: BUAGroupType
+    group_type_display: string
+    unit_count: number
+  }
+  checks: Array<{ key: string; label: string; passed: boolean; detail: string }>
+  can_convert: boolean
+  post_conversion_note: string
+}
+
+export interface BUAConvertToLiveResult {
+  group_id: string
+  group_code: string
+  group_type: BUAGroupType
+  connection_status: BUAConnectionStatus
+  converted_unit_count: number
+  converted_unit_codes: string[]
+  job_id: string
 }

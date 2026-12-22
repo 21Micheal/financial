@@ -66,6 +66,13 @@ from .views_archive import (
     BusinessUnitArchiveContextView,
     BusinessUnitArchiveExecuteView,
 )
+from .views_pack import (
+    ConvertStoreGroupToLiveView,
+    ConvertStoreGroupValidateView,
+    PackExecuteView,
+    PackManifestListView,
+    PackValidateView,
+)
 
 urlpatterns = [
     path("dashboard/", BUADashboardView.as_view(), name="bua-dashboard"),
@@ -185,5 +192,18 @@ urlpatterns = [
     path("archive/jobs/<uuid:job_id>/cancel/", ArchiveJobCancelView.as_view(), name="bua-archive-cancel"),
     path("archive/history/", ArchiveHistoryListView.as_view(), name="bua-archive-history"),
     path("archive/failure-reasons/", ArchiveFailureReasonListView.as_view(), name="bua-archive-failure-reasons"),
+    path("pack/manifests/", PackManifestListView.as_view(), name="bua-pack-manifests"),
+    path("pack/validate/", PackValidateView.as_view(), name="bua-pack-validate"),
+    path("pack/execute/", PackExecuteView.as_view(), name="bua-pack-execute"),
+    path(
+        "groups/<uuid:group_id>/convert-to-live/validate/",
+        ConvertStoreGroupValidateView.as_view(),
+        name="bua-group-convert-live-validate",
+    ),
+    path(
+        "groups/<uuid:group_id>/convert-to-live/",
+        ConvertStoreGroupToLiveView.as_view(),
+        name="bua-group-convert-live",
+    ),
     path("audit-logs/", BUAAuditLogListView.as_view(), name="bua-audit-logs"),
 ]
