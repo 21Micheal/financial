@@ -864,8 +864,11 @@ class BUAAuditLog(models.Model):
         ordering = ["-occurred_at"]
         default_permissions = ("view",)
         indexes = [
+            models.Index(fields=["organization", "occurred_at"]),
             models.Index(fields=["domain", "occurred_at"]),
             models.Index(fields=["domain", "action_code", "occurred_at"]),
+            models.Index(fields=["domain", "entity_code", "occurred_at"]),
+            models.Index(fields=["domain", "target_bu_code", "occurred_at"]),
             models.Index(fields=["entity_type", "entity_id", "occurred_at"]),
         ]
 

@@ -42,6 +42,7 @@ from .views_identity import (
 from .views_lifecycle import (
     BUAOperationJobDetailView,
     BUAOperationJobListView,
+    BUAOperationJobRetryView,
     BusinessUnitMoveValidateView,
     BusinessUnitMoveView,
     EntityPutOnlineView,
@@ -178,6 +179,7 @@ urlpatterns = [
     ),
     path("jobs/", BUAOperationJobListView.as_view(), name="bua-job-list"),
     path("jobs/<uuid:job_id>/", BUAOperationJobDetailView.as_view(), name="bua-job-detail"),
+    path("jobs/<uuid:job_id>/retry/", BUAOperationJobRetryView.as_view(), name="bua-job-retry"),
     path("sync/jobs/", SyncJobListView.as_view(), name="bua-sync-job-list"),
     path("sync/analyze/", SyncAnalyzeView.as_view(), name="bua-sync-analyze"),
     path("sync/jobs/<uuid:job_id>/", SyncJobDetailView.as_view(), name="bua-sync-job-detail"),
@@ -241,4 +243,5 @@ urlpatterns = [
     path("advanced/language/update-descriptions/", UpdateBaseLanguageDescriptionsView.as_view(), name="bua-adv-update-base-lang"),
     path("advanced/foreign-keys/recreate/", RecreateForeignKeysView.as_view(), name="bua-adv-recreate-fks"),
     path("audit-logs/", BUAAuditLogListView.as_view(), name="bua-audit-logs"),
+    path("history/", BUAAuditLogListView.as_view(), name="bua-history"),
 ]

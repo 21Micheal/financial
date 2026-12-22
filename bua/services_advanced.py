@@ -1178,8 +1178,16 @@ def _serialize_policy(policy: WorkTableCleanupPolicy) -> dict:
     }
 
 
-def get_work_table_cleanup_preview(*, domain: Domain, business_unit: BusinessUnit | None = None, overrides: dict | None = None, actor=None) -> dict:
-    _require_capability(actor, "can_clear_work_tables", domain)
+def get_work_table_cleanup_preview(
+    *,
+    domain: Domain,
+    business_unit: BusinessUnit | None = None,
+    overrides: dict | None = None,
+    actor=None,
+    system_run: bool = False,
+) -> dict:
+    if not system_run:
+        _require_capability(actor, "can_clear_work_tables", domain)
     policy = get_or_create_work_table_policy(domain=domain, business_unit=business_unit, actor=actor)
     policy_data = _serialize_policy(policy)
     if overrides:
@@ -1243,10 +1251,12 @@ def execute_clear_work_tables(
     dry_run: bool = True,
     confirm_execute: bool = False,
     comment: str = "",
-    actor,
+    actor=None,
     request=None,
+    system_run: bool = False,
 ) -> dict:
-    _require_capability(actor, "can_clear_work_tables", domain)
+    if not system_run:
+        _require_capability(actor, "can_clear_work_tables", domain)
     scope_type = "BUSINESS_UNIT" if business_unit else "DOMAIN"
     if business_unit and business_unit.domain_id != domain.id:
         raise ValidationError({"business_unit_id": "Business unit must belong to this Domain."})
@@ -1274,7 +1284,12 @@ def execute_clear_work_tables(
     if not dry_run and not confirm_execute:
         raise ValidationError({"confirm_execute": "Explicit confirmation is required before deleting work-table rows."})
 
-    preview = get_work_table_cleanup_preview(domain=domain, business_unit=business_unit, actor=actor)
+    preview = get_work_table_cleanup_preview(
+        domain=domain,
+        business_unit=business_unit,
+        actor=actor,
+        system_run=system_run,
+    )
     if dry_run:
         return {
             "dry_run": True,
@@ -1288,8 +1303,8 @@ def execute_clear_work_tables(
         group=business_unit.group if business_unit else None,
         business_unit=business_unit,
         operation_type=OperationLockType.WORK_TABLES,
-        actor=actor,
-        notes="Clear Work Tables",
+        actor=actor if getattr(actor, "is_authenticated", False) else None,
+        notes="Clear Work Tables (Scheduled)" if system_run else "Clear Work Tables",
     )
     now = timezone.now()
     entity_code, entity_name = _snapshot_fields(scope_type, domain, None, business_unit)
@@ -1330,11 +1345,12 @@ def execute_clear_work_tables(
                 records_succeeded=total_deleted,
                 result_summary_json={
                     "scope_type": scope_type,
+                    "system_scheduled": system_run,
                     "total_deleted": total_deleted,
                     "categories": results,
                 },
                 comment=(comment or f"Clear Work Tables ({total_deleted} rows cleared)")[:255],
-                requested_by=actor,
+                requested_by=actor if getattr(actor, "is_authenticated", False) else None,
                 started_at=now,
                 completed_at=timezone.now(),
             )
@@ -1346,6 +1362,7 @@ def execute_clear_work_tables(
                 action_code="CLEAR_WORK_TABLES",
                 action_description=f"Cleared {total_deleted} temporary/work-table rows on {scope_type} '{entity_code}'.",
                 operator=actor,
+                operator_email_override="system-scheduler" if system_run and actor is None else "",
                 domain=domain,
                 new_values=op_job.result_summary_json,
                 comment=op_job.comment,

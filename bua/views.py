@@ -338,8 +338,9 @@ class BUADashboardView(APIView):
             d_data["business_unit_count"] = domain_bu_totals.get(dom.id, 0)
             domains_payload.append(d_data)
 
-        # Summary metrics across all visible entities in this Domain
-        summary_units = list(all_units_qs)
+        # Summary metrics across all visible entities in this Domain (avoid duplicate query when unfiltered)
+        any_unit_filter = bool(search or group_type_filter in GroupType.values or status_filter or sync_filter in ("true", "1", "false", "0"))
+        summary_units = list(all_units_qs) if any_unit_filter else filtered_units
         organizations = []
         if is_platform_admin(request.user):
             organizations = [
@@ -560,7 +561,7 @@ class EntityStatusTransitionView(APIView):
 
 
 class BUAAuditLogListView(APIView):
-    """Read-only tenant-scoped audit history for BUA actions."""
+    """Read-only tenant-scoped BUA History & Audit Trail with rich search, filtering, and pagination."""
 
     permission_classes = [IsAuthenticated, CanViewBUAAudit]
 
@@ -571,20 +572,94 @@ class BUAAuditLogListView(APIView):
             return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
 
         if domain is None:
-            return Response({"count": 0, "results": []})
+            return Response({"count": 0, "page": 1, "page_size": 50, "total_pages": 1, "results": []})
 
         qs = BUAAuditLog.objects.filter(domain=domain)
-        entity_id = request.query_params.get("entity_id")
+
+        entity_id = (request.query_params.get("entity_id") or "").strip()
         if entity_id:
             qs = qs.filter(entity_id=entity_id)
+
         entity_type = (request.query_params.get("entity_type") or "").strip().upper()
         if entity_type:
             qs = qs.filter(entity_type=entity_type)
 
-        entries = list(qs[:50])
+        entity_code = (request.query_params.get("entity_code") or "").strip().upper()
+        if entity_code:
+            qs = qs.filter(entity_code__iexact=entity_code)
+
+        bu_code = (request.query_params.get("bu_code") or "").strip().upper()
+        if bu_code:
+            qs = qs.filter(Q(entity_code__iexact=bu_code) | Q(target_bu_code__iexact=bu_code))
+
+        group_code = (request.query_params.get("group_code") or "").strip().upper()
+        if group_code:
+            qs = qs.filter(
+                Q(group_code_snapshot__iexact=group_code)
+                | Q(target_group_code__iexact=group_code)
+                | Q(entity_type="GROUP", entity_code__iexact=group_code)
+            )
+
+        target_bu_code = (request.query_params.get("target_bu_code") or "").strip().upper()
+        if target_bu_code:
+            qs = qs.filter(target_bu_code__iexact=target_bu_code)
+
+        target_environment = (request.query_params.get("target_environment") or "").strip()
+        if target_environment:
+            qs = qs.filter(target_environment__icontains=target_environment)
+
+        source_environment = (request.query_params.get("source_environment") or "").strip()
+        if source_environment:
+            qs = qs.filter(source_environment__icontains=source_environment)
+
+        action_code = (request.query_params.get("action_code") or "").strip().upper()
+        if action_code:
+            qs = qs.filter(action_code__icontains=action_code)
+
+        result = (request.query_params.get("result") or "").strip().upper()
+        if result:
+            qs = qs.filter(result=result)
+
+        date_from = (request.query_params.get("date_from") or "").strip()
+        if date_from:
+            qs = qs.filter(occurred_at__date__gte=date_from)
+
+        date_to = (request.query_params.get("date_to") or "").strip()
+        if date_to:
+            qs = qs.filter(occurred_at__date__lte=date_to)
+
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(entity_code__icontains=search)
+                | Q(action_code__icontains=search)
+                | Q(action_description__icontains=search)
+                | Q(operator_email__icontains=search)
+                | Q(comment__icontains=search)
+                | Q(group_code_snapshot__icontains=search)
+                | Q(target_group_code__icontains=search)
+                | Q(target_bu_code__icontains=search)
+                | Q(target_environment__icontains=search)
+            )
+
+        try:
+            page = max(1, int(request.query_params.get("page", 1)))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(200, max(1, int(request.query_params.get("page_size", 50))))
+        except (TypeError, ValueError):
+            page_size = 50
+
+        total = qs.count()
+        offset = (page - 1) * page_size
+        entries = list(qs[offset : offset + page_size])
         return Response(
             {
-                "count": qs.count(),
+                "count": total,
+                "page": page,
+                "page_size": page_size,
+                "total_pages": max(1, (total + page_size - 1) // page_size),
                 "results": BUAAuditLogSerializer(entries, many=True).data,
             }
         )

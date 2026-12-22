@@ -10,16 +10,19 @@ import {
   ChevronRight,
   Columns3,
   Copy,
+  Eye,
   FileBarChart2,
   FolderKanban,
   FolderOpen,
   Globe,
   History,
+  ListChecks,
   MapPin,
   Package,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   Trash2,
@@ -58,6 +61,7 @@ import {
   type BUADomainNode,
   type BUAGroupNode,
   type BUAGroupType,
+  type BUAOperationJob,
   type BUASessionContext,
 } from "../services/api";
 
@@ -174,8 +178,12 @@ export default function BusinessUnitAdminPage() {
   const [selectedOrgId, setSelectedOrgId] = useState<string>("");
   const [selectedGroupId, setSelectedGroupId] = useState<string>("");
   const [viewLevel, setViewLevel] = useState<ViewLevel>("domains");
-  const [activeNav, setActiveNav] = useState<"directory" | "audit">(
-    searchParams.get("view") === "audit" ? "audit" : "directory",
+  const [activeNav, setActiveNav] = useState<"directory" | "audit" | "jobs">(
+    searchParams.get("view") === "audit"
+      ? "audit"
+      : searchParams.get("view") === "jobs"
+      ? "jobs"
+      : "directory",
   );
   const [loading, setLoading] = useState(true);
 
@@ -265,6 +273,27 @@ export default function BusinessUnitAdminPage() {
   const [auditLogs, setAuditLogs] = useState<BUAAuditLogEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditEntityFilter, setAuditEntityFilter] = useState<string>("");
+  const [auditSearch, setAuditSearch] = useState("");
+  const [auditEntityType, setAuditEntityType] = useState("ALL");
+  const [auditGroupCode, setAuditGroupCode] = useState("");
+  const [auditTargetBuCode, setAuditTargetBuCode] = useState("");
+  const [auditActionCode, setAuditActionCode] = useState("");
+  const [auditResultFilter, setAuditResultFilter] = useState("ALL");
+  const [auditDateFrom, setAuditDateFrom] = useState("");
+  const [auditDateTo, setAuditDateTo] = useState("");
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditTotalCount, setAuditTotalCount] = useState(0);
+  const [auditTotalPages, setAuditTotalPages] = useState(1);
+  const [selectedAuditEntry, setSelectedAuditEntry] = useState<BUAAuditLogEntry | null>(null);
+
+  // Operation Jobs Monitor state
+  const [jobsList, setJobsList] = useState<BUAOperationJob[]>([]);
+  const [jobsLoading, setJobsLoading] = useState(false);
+  const [jobsOpTypeFilter, setJobsOpTypeFilter] = useState("ALL");
+  const [jobsStatusFilter, setJobsStatusFilter] = useState("ALL");
+  const [jobsSearch, setJobsSearch] = useState("");
+  const [jobsAutoRefresh, setJobsAutoRefresh] = useState(false);
+  const [selectedJobDetail, setSelectedJobDetail] = useState<BUAOperationJob | null>(null);
 
   const fetchDashboard = useCallback(async () => {
     setLoading(true);
@@ -307,14 +336,58 @@ export default function BusinessUnitAdminPage() {
       const { data } = await buaAPI.getAuditLogs({
         organization_id: selectedOrgId || undefined,
         entity_id: entityId || undefined,
+        entity_type: auditEntityType !== "ALL" ? auditEntityType : undefined,
+        group_code: auditGroupCode.trim() || undefined,
+        target_bu_code: auditTargetBuCode.trim() || undefined,
+        action_code: auditActionCode.trim() || undefined,
+        result: auditResultFilter !== "ALL" ? auditResultFilter : undefined,
+        date_from: auditDateFrom || undefined,
+        date_to: auditDateTo || undefined,
+        search: auditSearch.trim() || undefined,
+        page: auditPage,
+        page_size: 25,
       });
       setAuditLogs(data.results || []);
+      setAuditTotalCount(data.count || 0);
+      setAuditTotalPages(data.total_pages || 1);
     } catch (err: any) {
       pushToast(err.response?.data?.detail || "Failed to load audit history.", "error");
     } finally {
       setAuditLoading(false);
     }
-  }, [selectedOrgId, pushToast]);
+  }, [
+    selectedOrgId,
+    auditEntityType,
+    auditGroupCode,
+    auditTargetBuCode,
+    auditActionCode,
+    auditResultFilter,
+    auditDateFrom,
+    auditDateTo,
+    auditSearch,
+    auditPage,
+    pushToast,
+  ]);
+
+  const fetchJobs = useCallback(async () => {
+    setJobsLoading(true);
+    try {
+      const { data } = await buaAPI.listJobs(
+        selectedOrgId || undefined,
+        jobsOpTypeFilter !== "ALL" ? jobsOpTypeFilter : undefined,
+        {
+          status: jobsStatusFilter !== "ALL" ? jobsStatusFilter : undefined,
+          search: jobsSearch.trim() || undefined,
+          page_size: 50,
+        },
+      );
+      setJobsList(data.results || []);
+    } catch (err: any) {
+      pushToast(err.response?.data?.detail || "Failed to load operation jobs.", "error");
+    } finally {
+      setJobsLoading(false);
+    }
+  }, [selectedOrgId, jobsOpTypeFilter, jobsStatusFilter, jobsSearch, pushToast]);
 
   useEffect(() => {
     void fetchDashboard();
@@ -353,6 +426,20 @@ export default function BusinessUnitAdminPage() {
       void fetchAuditLogs(auditEntityFilter || undefined);
     }
   }, [activeNav, auditEntityFilter, dashboard?.permissions.can_view_audit, fetchAuditLogs]);
+
+  useEffect(() => {
+    if (activeNav === "jobs" && dashboard?.permissions.can_view_jobs) {
+      void fetchJobs();
+    }
+  }, [activeNav, dashboard?.permissions.can_view_jobs, fetchJobs]);
+
+  useEffect(() => {
+    if (activeNav !== "jobs" || !jobsAutoRefresh) return;
+    const t = window.setInterval(() => {
+      void fetchJobs();
+    }, 5000);
+    return () => window.clearInterval(t);
+  }, [activeNav, jobsAutoRefresh, fetchJobs]);
 
   const domainsList = useMemo(
     () => (dashboard?.domains && dashboard.domains.length > 0 ? dashboard.domains : dashboard?.domain ? [dashboard.domain] : []),
@@ -455,6 +542,9 @@ export default function BusinessUnitAdminPage() {
     const items: BUANavItem[] = [
       { id: "directory", label: "BU Directory", icon: <Building2 className="h-4 w-4" /> },
     ];
+    if (dashboard?.permissions.can_view_jobs) {
+      items.push({ id: "jobs", label: "Operation Jobs", icon: <ListChecks className="h-4 w-4" /> });
+    }
     if (dashboard?.permissions.can_view_audit) {
       items.push({ id: "audit", label: "Audit History", icon: <History className="h-4 w-4" /> });
     }
@@ -462,7 +552,7 @@ export default function BusinessUnitAdminPage() {
       items.push({ id: "users", label: "Users", icon: <Users className="h-4 w-4" />, to: "/users" });
     }
     return items;
-  }, [dashboard?.permissions.can_view_audit, canManageUsers]);
+  }, [dashboard?.permissions.can_view_audit, dashboard?.permissions.can_view_jobs, canManageUsers]);
 
   const renderCell = (
     colKey: ColumnKey,
@@ -800,7 +890,9 @@ export default function BusinessUnitAdminPage() {
       title="Business Unit Administration"
       subtitle={
         activeNav === "audit"
-          ? "Audit Trail"
+          ? "Audit Trail & BUA History"
+          : activeNav === "jobs"
+          ? "Operation Jobs Monitor"
           : viewLevel === "domains"
           ? "Domains"
           : viewLevel === "groups"
@@ -810,7 +902,7 @@ export default function BusinessUnitAdminPage() {
       navItems={navItems}
       activeId={activeNav}
       onSelectNav={(id) => {
-        if (id === "directory" || id === "audit") setActiveNav(id);
+        if (id === "directory" || id === "audit" || id === "jobs") setActiveNav(id);
       }}
       headerActions={
         <span className="hidden rounded-full bg-[#E9EEF6] px-3 py-1 text-[11px] font-medium text-[#444746] md:inline-flex">
@@ -875,25 +967,230 @@ export default function BusinessUnitAdminPage() {
           </div>
         )}
 
-        {activeNav === "audit" ? (
+        {activeNav === "jobs" ? (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#C8CDD2] pb-4">
               <div>
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5F6368]">
-                  Audit History
+                  Background Processing Monitor
                 </span>
                 <h1 className="mt-0.5 text-xl font-semibold text-[#1F1F1F]">
-                  Immutable BUA Action Log
+                  BUA Operation Jobs
+                </h1>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 border border-[#C8CDD2] bg-white px-3 py-1.5 text-xs text-[#444746]">
+                  <input
+                    type="checkbox"
+                    checked={jobsAutoRefresh}
+                    onChange={(e) => setJobsAutoRefresh(e.target.checked)}
+                    className="accent-[#287EAD]"
+                  />
+                  <span>Auto-Refresh (5s)</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void fetchJobs()}
+                  className="inline-flex items-center gap-1.5 border border-[#C8CDD2] bg-white px-3 py-1.5 text-xs font-medium text-[#1F1F1F] hover:bg-[#F6F8FC]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Refresh
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#5F6368]" />
+                <input
+                  type="text"
+                  value={jobsSearch}
+                  onChange={(e) => setJobsSearch(e.target.value)}
+                  placeholder="Search target code, stage, comment..."
+                  className="w-full border border-[#C8CDD2] bg-white py-1.5 pl-8 pr-3 text-xs focus:border-[#287EAD] focus:outline-none"
+                />
+              </div>
+              <CustomListbox
+                ariaLabel="Filter Operation Type"
+                value={jobsOpTypeFilter}
+                options={[
+                  { value: "ALL", label: "All Operation Types" },
+                  { value: "SYNC", label: "Synchronization" },
+                  { value: "ARCHIVE", label: "Archive" },
+                  { value: "ARCHIVE_DELETE", label: "Archive Delete Only" },
+                  { value: "PACK", label: "Pack Unit/Group" },
+                  { value: "CONVERT_GROUP", label: "Convert Store to Live" },
+                  { value: "DELETE_BU", label: "Delete Business Unit" },
+                  { value: "INTEGRITY_CHECK", label: "Referential Integrity" },
+                  { value: "ENABLE_CONSTRAINTS", label: "Trusted Constraints" },
+                  { value: "CLEAR_WORK_TABLES", label: "Clear Work Tables" },
+                  { value: "HOUSEKEEPING", label: "Housekeeping" },
+                  { value: "AMEND_BASE_LANGUAGE", label: "Amend Base Language" },
+                  { value: "UPDATE_BASE_LANGUAGE", label: "Update Base Descriptions" },
+                  { value: "RECREATE_FOREIGN_KEYS", label: "Recreate Foreign Keys" },
+                ]}
+                onChange={setJobsOpTypeFilter}
+              />
+              <CustomListbox
+                ariaLabel="Filter Job Status"
+                value={jobsStatusFilter}
+                options={[
+                  { value: "ALL", label: "All Statuses" },
+                  { value: "RUNNING", label: "Running" },
+                  { value: "COMPLETED", label: "Completed" },
+                  { value: "COMPLETED_WITH_ERRORS", label: "Completed with Errors" },
+                  { value: "COMPLETED_WITH_EXCLUSIONS", label: "Completed with Exclusions" },
+                  { value: "FAILED", label: "Failed" },
+                  { value: "CANCELLED", label: "Cancelled" },
+                ]}
+                onChange={setJobsStatusFilter}
+              />
+            </div>
+
+            {jobsLoading ? (
+              <div className="py-12 text-center text-sm text-[#5F6368]">Loading operation jobs...</div>
+            ) : jobsList.length === 0 ? (
+              <div className="border border-dashed border-[#C8CDD2] bg-white py-12 text-center text-sm text-[#5F6368]">
+                No matching BUA operation jobs found.
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-[#C8CDD2] bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[#C8CDD2] bg-[#F6F8FC] text-[11px] font-semibold uppercase tracking-wider text-[#5F6368]">
+                    <tr>
+                      <th className="px-4 py-2.5">Created</th>
+                      <th className="px-4 py-2.5">Operation</th>
+                      <th className="px-4 py-2.5">Target</th>
+                      <th className="px-4 py-2.5">Stage / Progress</th>
+                      <th className="px-4 py-2.5">Counts</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5">Requested By</th>
+                      <th className="px-4 py-2.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E3E8EF]">
+                    {jobsList.map((job) => {
+                      const canRetry = [
+                        "HOUSEKEEPING",
+                        "INTEGRITY_CHECK",
+                        "ENABLE_CONSTRAINTS",
+                        "RECREATE_FOREIGN_KEYS",
+                      ].includes(job.operation_type);
+                      return (
+                        <tr key={job.id} className="hover:bg-[#F6F8FC]/70">
+                          <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[#5F6368]">
+                            {new Date(job.created_at).toLocaleString()}
+                          </td>
+                          <td className="px-4 py-2.5 font-medium text-[#1F1F1F]">{job.operation_type}</td>
+                          <td className="px-4 py-2.5 font-mono text-[#287EAD]">
+                            {job.entity_code_snapshot || "DOMAIN"}
+                          </td>
+                          <td className="min-w-[160px] px-4 py-2.5">
+                            <div className="text-[11px] text-[#444746]">{job.stage}</div>
+                            <div className="mt-1 h-1.5 w-full bg-[#E3E8EF]">
+                              <div
+                                className="h-1.5 bg-[#287EAD]"
+                                style={{ width: `${Math.min(100, Math.max(0, job.progress_percent))}%` }}
+                              />
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px] text-[#5F6368]">
+                            {job.records_succeeded}/{job.records_total} ok
+                            {job.records_failed > 0 && (
+                              <span className="ml-1 text-red-700">({job.records_failed} err)</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <span
+                              className={clsx(
+                                "font-semibold",
+                                job.status === "COMPLETED"
+                                  ? "text-emerald-700"
+                                  : job.status === "FAILED" || job.status === "COMPLETED_WITH_ERRORS"
+                                  ? "text-red-700"
+                                  : "text-[#287EAD]",
+                              )}
+                            >
+                              {job.status_display || job.status}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 text-[#5F6368]">{job.requested_by_email || "system"}</td>
+                          <td className="px-4 py-2.5 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedJobDetail(job)}
+                                className="border border-[#C8CDD2] bg-white px-2 py-1 text-[11px] hover:bg-[#F6F8FC]"
+                                title="Inspect Job Summary"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                              </button>
+                              {canRetry && dashboard?.permissions.can_access_advanced_admin && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await buaAPI.retryJob(job.id);
+                                      pushToast(`Retried ${job.operation_type} successfully.`, "success");
+                                      void fetchJobs();
+                                    } catch (err: any) {
+                                      pushToast(err.response?.data?.detail || "Retry failed.", "error");
+                                    }
+                                  }}
+                                  className="border border-[#287EAD] bg-white px-2 py-1 text-[11px] font-semibold text-[#287EAD] hover:bg-[#F0F7FB]"
+                                  title="Re-run Maintenance Job"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : activeNav === "audit" ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#C8CDD2] pb-4">
+              <div>
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5F6368]">
+                  Durable BUA History & Audit Trail
+                </span>
+                <h1 className="mt-0.5 text-xl font-semibold text-[#1F1F1F]">
+                  Immutable BUA Action Log ({auditTotalCount})
                 </h1>
               </div>
               <div className="flex items-center gap-2">
-                {auditEntityFilter && (
+                {(auditEntityFilter ||
+                  auditSearch ||
+                  auditEntityType !== "ALL" ||
+                  auditGroupCode ||
+                  auditTargetBuCode ||
+                  auditActionCode ||
+                  auditResultFilter !== "ALL" ||
+                  auditDateFrom ||
+                  auditDateTo) && (
                   <button
                     type="button"
-                    onClick={() => setAuditEntityFilter("")}
-                    className="border border-[#C8CDD2] bg-white px-3 py-1.5 text-xs font-medium text-[#444746]"
+                    onClick={() => {
+                      setAuditEntityFilter("");
+                      setAuditSearch("");
+                      setAuditEntityType("ALL");
+                      setAuditGroupCode("");
+                      setAuditTargetBuCode("");
+                      setAuditActionCode("");
+                      setAuditResultFilter("ALL");
+                      setAuditDateFrom("");
+                      setAuditDateTo("");
+                      setAuditPage(1);
+                    }}
+                    className="border border-[#C8CDD2] bg-white px-3 py-1.5 text-xs font-medium text-[#444746] hover:bg-[#F6F8FC]"
                   >
-                    Clear Filter
+                    Reset Filters
                   </button>
                 )}
                 <button
@@ -907,62 +1204,210 @@ export default function BusinessUnitAdminPage() {
               </div>
             </div>
 
+            {/* Enhanced BUA History Filter Bar */}
+            <div className="grid grid-cols-1 gap-2 border border-[#C8CDD2] bg-[#F8FAFC] p-3 md:grid-cols-4 lg:grid-cols-7">
+              <div className="relative md:col-span-2">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#5F6368]" />
+                <input
+                  type="text"
+                  value={auditSearch}
+                  onChange={(e) => {
+                    setAuditSearch(e.target.value);
+                    setAuditPage(1);
+                  }}
+                  placeholder="Search code, operator, description, env..."
+                  className="w-full border border-[#C8CDD2] bg-white py-1.5 pl-8 pr-2.5 text-xs focus:border-[#287EAD] focus:outline-none"
+                />
+              </div>
+              <CustomListbox
+                ariaLabel="Entity Type Filter"
+                value={auditEntityType}
+                options={[
+                  { value: "ALL", label: "All Entities" },
+                  { value: "BUSINESS_UNIT", label: "Business Unit" },
+                  { value: "GROUP", label: "Group" },
+                  { value: "DOMAIN", label: "Domain" },
+                  { value: "SYNCHRONIZATION", label: "Synchronization" },
+                  { value: "ARCHIVE", label: "Archive" },
+                  { value: "PACK", label: "Pack" },
+                  { value: "CONVERT_GROUP", label: "Store Convert" },
+                  { value: "LANGUAGE", label: "Base Language" },
+                  { value: "MAINTENANCE", label: "Advanced Maint." },
+                ]}
+                onChange={(v) => {
+                  setAuditEntityType(v);
+                  setAuditPage(1);
+                }}
+              />
+              <input
+                type="text"
+                value={auditGroupCode}
+                onChange={(e) => {
+                  setAuditGroupCode(e.target.value.toUpperCase());
+                  setAuditPage(1);
+                }}
+                placeholder="Group Code..."
+                className="border border-[#C8CDD2] bg-white px-2.5 py-1.5 text-xs uppercase focus:border-[#287EAD] focus:outline-none"
+              />
+              <input
+                type="text"
+                value={auditTargetBuCode}
+                onChange={(e) => {
+                  setAuditTargetBuCode(e.target.value.toUpperCase());
+                  setAuditPage(1);
+                }}
+                placeholder="Target BU..."
+                className="border border-[#C8CDD2] bg-white px-2.5 py-1.5 text-xs uppercase focus:border-[#287EAD] focus:outline-none"
+              />
+              <input
+                type="text"
+                value={auditActionCode}
+                onChange={(e) => {
+                  setAuditActionCode(e.target.value.toUpperCase());
+                  setAuditPage(1);
+                }}
+                placeholder="Action Code..."
+                className="border border-[#C8CDD2] bg-white px-2.5 py-1.5 text-xs uppercase focus:border-[#287EAD] focus:outline-none"
+              />
+              <CustomListbox
+                ariaLabel="Result Filter"
+                value={auditResultFilter}
+                options={[
+                  { value: "ALL", label: "All Results" },
+                  { value: "SUCCESS", label: "Success" },
+                  { value: "FAILURE", label: "Failure" },
+                  { value: "BLOCKED", label: "Blocked" },
+                ]}
+                onChange={(v) => {
+                  setAuditResultFilter(v);
+                  setAuditPage(1);
+                }}
+              />
+              <div className="flex items-center gap-1.5 md:col-span-2">
+                <input
+                  type="date"
+                  value={auditDateFrom}
+                  onChange={(e) => {
+                    setAuditDateFrom(e.target.value);
+                    setAuditPage(1);
+                  }}
+                  title="From Date"
+                  className="w-full border border-[#C8CDD2] bg-white px-2 py-1 text-xs focus:border-[#287EAD] focus:outline-none"
+                />
+                <span className="text-xs text-[#5F6368]">to</span>
+                <input
+                  type="date"
+                  value={auditDateTo}
+                  onChange={(e) => {
+                    setAuditDateTo(e.target.value);
+                    setAuditPage(1);
+                  }}
+                  title="To Date"
+                  className="w-full border border-[#C8CDD2] bg-white px-2 py-1 text-xs focus:border-[#287EAD] focus:outline-none"
+                />
+              </div>
+            </div>
+
             {auditLoading ? (
               <div className="py-12 text-center text-sm text-[#5F6368]">Loading audit history...</div>
             ) : auditLogs.length === 0 ? (
               <div className="border border-dashed border-[#C8CDD2] bg-white py-12 text-center text-sm text-[#5F6368]">
-                No audit entries recorded yet.
+                No audit entries match the current filters.
               </div>
             ) : (
-              <div className="overflow-x-auto border border-[#C8CDD2] bg-white">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[#C8CDD2] bg-[#F6F8FC] text-[11px] font-semibold uppercase tracking-wider text-[#5F6368]">
-                    <tr>
-                      <th className="px-4 py-2.5">Date / Time</th>
-                      <th className="px-4 py-2.5">Entity</th>
-                      <th className="px-4 py-2.5">Action Code</th>
-                      <th className="px-4 py-2.5">Description</th>
-                      <th className="px-4 py-2.5">Operator</th>
-                      <th className="px-4 py-2.5">Result</th>
-                      <th className="px-4 py-2.5">Comment</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E3E8EF]">
-                    {auditLogs.map((entry) => (
-                      <tr key={entry.id} className="hover:bg-[#F6F8FC]/70">
-                        <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[#5F6368]">
-                          {entry.action_date} {entry.action_time}
-                        </td>
-                        <td className="px-4 py-2.5 font-medium text-[#1F1F1F]">
-                          {entry.entity_type} ({entry.entity_code})
-                        </td>
-                        <td className="px-4 py-2.5 font-mono text-[#287EAD]">{entry.action_code}</td>
-                        <td className="px-4 py-2.5 text-[#444746]">{entry.action_description}</td>
-                        <td className="px-4 py-2.5 text-[#5F6368]">
-                          {entry.operator_email || "system"}
-                          {entry.is_cross_organization && (
-                            <span className="ml-1.5 text-[11px] font-semibold text-amber-800">
-                              • Cross-Org
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-2.5">
-                          <span
-                            className={clsx(
-                              "text-xs font-semibold",
-                              entry.result === "SUCCESS" ? "text-emerald-700" : "text-amber-800",
-                            )}
-                          >
-                            {entry.result}
-                          </span>
-                        </td>
-                        <td className="max-w-xs truncate px-4 py-2.5 text-[#5F6368]" title={entry.comment}>
-                          {entry.comment || "—"}
-                        </td>
+              <div className="space-y-2">
+                <div className="overflow-x-auto border border-[#C8CDD2] bg-white">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#C8CDD2] bg-[#F6F8FC] text-[11px] font-semibold uppercase tracking-wider text-[#5F6368]">
+                      <tr>
+                        <th className="px-4 py-2.5">Date / Time</th>
+                        <th className="px-4 py-2.5">Entity</th>
+                        <th className="px-4 py-2.5">Group / Target</th>
+                        <th className="px-4 py-2.5">Action Code</th>
+                        <th className="px-4 py-2.5">Description</th>
+                        <th className="px-4 py-2.5">Operator</th>
+                        <th className="px-4 py-2.5">Result</th>
+                        <th className="px-4 py-2.5 text-right">Details</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-[#E3E8EF]">
+                      {auditLogs.map((entry) => (
+                        <tr key={entry.id} className="hover:bg-[#F6F8FC]/70">
+                          <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[#5F6368]">
+                            {entry.action_date} {entry.action_time}
+                          </td>
+                          <td className="px-4 py-2.5 font-medium text-[#1F1F1F]">
+                            {entry.entity_type} ({entry.entity_code})
+                            {entry.post_action_status && (
+                              <span className="ml-1.5 text-[10px] font-semibold uppercase text-[#5F6368]">
+                                [{entry.post_action_status}]
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-[11px] text-[#5F6368]">
+                            {entry.group_code_snapshot || "—"}
+                            {entry.target_bu_code ? ` → ${entry.target_bu_code}` : ""}
+                            {entry.target_group_code && !entry.target_bu_code ? ` → ${entry.target_group_code}` : ""}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-[#287EAD]">{entry.action_code}</td>
+                          <td className="px-4 py-2.5 text-[#444746]">{entry.action_description}</td>
+                          <td className="px-4 py-2.5 text-[#5F6368]">
+                            {entry.operator_email || "system"}
+                            {entry.is_cross_organization && (
+                              <span className="ml-1.5 text-[11px] font-semibold text-amber-800">
+                                • Cross-Org
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <span
+                              className={clsx(
+                                "text-xs font-semibold",
+                                entry.result === "SUCCESS" ? "text-emerald-700" : "text-amber-800",
+                              )}
+                            >
+                              {entry.result}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedAuditEntry(entry)}
+                              className="border border-[#C8CDD2] bg-white p-1 text-[#444746] hover:bg-[#F6F8FC] hover:text-[#287EAD]"
+                              title="Inspect Audit Payload"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex items-center justify-between text-xs text-[#5F6368]">
+                  <span>
+                    Page {auditPage} of {auditTotalPages} ({auditTotalCount} total records)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={auditPage <= 1}
+                      onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
+                      className="border border-[#C8CDD2] bg-white px-3 py-1 disabled:opacity-40"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={auditPage >= auditTotalPages}
+                      onClick={() => setAuditPage((p) => p + 1)}
+                      className="border border-[#C8CDD2] bg-white px-3 py-1 disabled:opacity-40"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -1667,6 +2112,80 @@ export default function BusinessUnitAdminPage() {
           }}
           onError={(msg) => pushToast(msg, "error")}
         />
+      )}
+
+      {/* Audit Entry Diff / Snapshot Modal */}
+      {selectedAuditEntry && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col border border-[#C8CDD2] bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#C8CDD2] bg-[#F6F8FC] px-5 py-3.5">
+              <div>
+                <h3 className="text-sm font-semibold text-[#1F1F1F]">
+                  Audit Record • {selectedAuditEntry.action_code}
+                </h3>
+                <p className="text-[11px] text-[#5F6368]">
+                  {selectedAuditEntry.entity_type} ({selectedAuditEntry.entity_code}) • {selectedAuditEntry.action_date}{" "}
+                  {selectedAuditEntry.action_time}
+                </p>
+              </div>
+              <button type="button" onClick={() => setSelectedAuditEntry(null)}>
+                <X className="h-4 w-4 text-[#5F6368]" />
+              </button>
+            </div>
+            <div className="flex-1 space-y-3 overflow-y-auto p-5 text-xs">
+              <div className="grid grid-cols-2 gap-2 border border-[#E3E8EF] bg-[#F8FAFC] p-3">
+                <div>Operator: <strong>{selectedAuditEntry.operator_email || "system"}</strong></div>
+                <div>Post Status: <strong>{selectedAuditEntry.post_action_status || "—"}</strong></div>
+                <div>Source Env: <strong>{selectedAuditEntry.source_environment || "—"}</strong></div>
+                <div>Target Env: <strong>{selectedAuditEntry.target_environment || "—"}</strong></div>
+                <div className="col-span-2">Comment: <strong>{selectedAuditEntry.comment || "—"}</strong></div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div>
+                  <div className="mb-1 text-[11px] font-semibold uppercase text-[#5F6368]">Previous Values</div>
+                  <pre className="max-h-56 overflow-auto border border-[#C8CDD2] bg-[#F8FAFC] p-2.5 text-[11px]">
+                    {JSON.stringify(selectedAuditEntry.previous_values, null, 2)}
+                  </pre>
+                </div>
+                <div>
+                  <div className="mb-1 text-[11px] font-semibold uppercase text-[#5F6368]">New Values</div>
+                  <pre className="max-h-56 overflow-auto border border-[#C8CDD2] bg-[#F8FAFC] p-2.5 text-[11px]">
+                    {JSON.stringify(selectedAuditEntry.new_values, null, 2)}
+                  </pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Operation Job Summary Modal */}
+      {selectedJobDetail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col border border-[#C8CDD2] bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#C8CDD2] bg-[#F6F8FC] px-5 py-3.5">
+              <div>
+                <h3 className="text-sm font-semibold text-[#1F1F1F]">
+                  Job Summary • {selectedJobDetail.operation_type} ({selectedJobDetail.entity_code_snapshot || "DOMAIN"})
+                </h3>
+                <p className="text-[11px] text-[#5F6368]">Status: {selectedJobDetail.status} • {selectedJobDetail.stage}</p>
+              </div>
+              <button type="button" onClick={() => setSelectedJobDetail(null)}>
+                <X className="h-4 w-4 text-[#5F6368]" />
+              </button>
+            </div>
+            <div className="flex-1 space-y-3 overflow-y-auto p-5 text-xs">
+              {selectedJobDetail.error_details && (
+                <div className="border border-red-300 bg-red-50 p-3 text-red-800">
+                  {selectedJobDetail.error_details}
+                </div>
+              )}
+              <pre className="max-h-72 overflow-auto border border-[#C8CDD2] bg-[#F8FAFC] p-3 text-[11px]">
+                {JSON.stringify(selectedJobDetail.result_summary_json, null, 2)}
+              </pre>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Contextual Action Info Modal (Phase 8 Report placeholder) */}

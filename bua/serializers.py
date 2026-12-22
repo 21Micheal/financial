@@ -424,6 +424,13 @@ class BUAAuditLogSerializer(serializers.ModelSerializer):
             "comment",
             "result",
             "is_cross_organization",
+            "group_code_snapshot",
+            "target_group_code",
+            "target_bu_code",
+            "source_environment",
+            "target_environment",
+            "post_action_status",
+            "operation_job_id",
         ]
 
     def get_action_date(self, obj):

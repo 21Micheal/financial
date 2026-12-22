@@ -314,6 +314,7 @@ export interface BUAPermissions {
   can_configure_ssc: boolean
   can_view_jobs: boolean
   can_view_audit: boolean
+  can_view_bua_history?: boolean
   can_generate_report: boolean
   is_read_only: boolean
 }
@@ -364,6 +365,13 @@ export interface BUAAuditLogEntry {
   comment: string
   result: string
   is_cross_organization: boolean
+  group_code_snapshot?: string
+  target_group_code?: string
+  target_bu_code?: string
+  source_environment?: string
+  target_environment?: string
+  post_action_status?: string
+  operation_job_id?: string | null
 }
 
 export interface BUABusinessUnitDetail extends BUABusinessUnitNode {
@@ -1065,7 +1073,26 @@ export const buaAPI = {
     organization_id?: string
     entity_type?: string
     entity_id?: string
-  }) => apiClient.get<{ count: number; results: BUAAuditLogEntry[] }>('/bua/audit-logs/', { params }),
+    entity_code?: string
+    bu_code?: string
+    group_code?: string
+    target_bu_code?: string
+    target_environment?: string
+    action_code?: string
+    result?: string
+    date_from?: string
+    date_to?: string
+    search?: string
+    page?: number
+    page_size?: number
+  }) =>
+    apiClient.get<{
+      count: number
+      page?: number
+      page_size?: number
+      total_pages?: number
+      results: BUAAuditLogEntry[]
+    }>('/bua/audit-logs/', { params }),
 
   createDataAccessGroup: (payload: {
     organization_id?: string
@@ -1274,15 +1301,29 @@ export const buaAPI = {
     default_business_unit_id: string | null
   }) => apiClient.patch<BUASessionContext>('/bua/sessions/context/', payload),
 
-  listJobs: (organizationId?: string, operationType?: string) =>
-    apiClient.get<{ results: BUAOperationJob[] }>('/bua/jobs/', {
+  listJobs: (
+    organizationId?: string,
+    operationType?: string,
+    extraParams?: { status?: string; search?: string; page?: number; page_size?: number },
+  ) =>
+    apiClient.get<{
+      count?: number
+      page?: number
+      page_size?: number
+      total_pages?: number
+      results: BUAOperationJob[]
+    }>('/bua/jobs/', {
       params: {
         ...(organizationId ? { organization_id: organizationId } : {}),
         ...(operationType ? { operation_type: operationType } : {}),
+        ...(extraParams || {}),
       },
     }),
 
   getJob: (jobId: string) => apiClient.get<BUAOperationJob>(`/bua/jobs/${jobId}/`),
+
+  retryJob: (jobId: string) =>
+    apiClient.post<{ retried_from: string; result: Record<string, unknown> }>(`/bua/jobs/${jobId}/retry/`, {}),
 
   listSyncJobs: (params?: { organization_id?: string; entity_type?: string; entity_id?: string }) =>
     apiClient.get<{ jobs: BUASyncJob[] }>('/bua/sync/jobs/', { params }),

@@ -11,6 +11,7 @@ Phase 6 Extension (Stage 2) API Views:
 from __future__ import annotations
 
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db.models import Q
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -332,7 +333,7 @@ class OperatorSessionContextView(APIView):
 
 
 class BUAOperationJobListView(APIView):
-    """List BUA processing jobs scoped to authorized Domains."""
+    """List BUA processing jobs scoped to authorized Domains with filtering and pagination."""
 
     permission_classes = [IsAuthenticated, CanViewBUADashboard]
 
@@ -342,12 +343,44 @@ class BUAOperationJobListView(APIView):
         except PermissionDenied as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
         if domain is None:
-            return Response({"results": []})
+            return Response({"count": 0, "page": 1, "page_size": 50, "total_pages": 1, "results": []})
+
         qs = BUAOperationJob.objects.filter(domain=domain).select_related("requested_by").order_by("-created_at")
         op_type = (request.query_params.get("operation_type") or "").strip().upper()
         if op_type:
             qs = qs.filter(operation_type=op_type)
-        return Response({"results": BUAOperationJobSerializer(qs[:50], many=True).data})
+        job_status = (request.query_params.get("status") or "").strip().upper()
+        if job_status:
+            qs = qs.filter(status=job_status)
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(entity_code_snapshot__icontains=search)
+                | Q(entity_name_snapshot__icontains=search)
+                | Q(stage__icontains=search)
+                | Q(comment__icontains=search)
+            )
+
+        try:
+            page = max(1, int(request.query_params.get("page", 1)))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(100, max(1, int(request.query_params.get("page_size", 50))))
+        except (TypeError, ValueError):
+            page_size = 50
+
+        total = qs.count()
+        offset = (page - 1) * page_size
+        return Response(
+            {
+                "count": total,
+                "page": page,
+                "page_size": page_size,
+                "total_pages": max(1, (total + page_size - 1) // page_size),
+                "results": BUAOperationJobSerializer(qs[offset : offset + page_size], many=True).data,
+            }
+        )
 
 
 class BUAOperationJobDetailView(APIView):
@@ -362,3 +395,72 @@ class BUAOperationJobDetailView(APIView):
         if not scope_domains_for_user(request.user).filter(id=job.domain_id).exists():
             return Response({"detail": "Not authorized to view this operation job."}, status=status.HTTP_403_FORBIDDEN)
         return Response(BUAOperationJobSerializer(job).data)
+
+
+class BUAOperationJobRetryView(APIView):
+    """Re-run eligible failed/completed idempotent maintenance jobs with full auditing."""
+
+    permission_classes = [IsAuthenticated, CanAdministerBUA]
+
+    def post(self, request, job_id):
+        from .models import OperationJobType
+        from .services_advanced import (
+            enable_trusted_constraints,
+            execute_housekeeping,
+            recreate_missing_foreign_keys,
+            run_referential_integrity_check,
+        )
+
+        job = BUAOperationJob.objects.select_related("domain", "group", "business_unit").filter(id=job_id).first()
+        if job is None:
+            return Response({"detail": "Operation job not found."}, status=status.HTTP_404_NOT_FOUND)
+        if not scope_domains_for_user(request.user).filter(id=job.domain_id).exists():
+            return Response({"detail": "Cross-organization job retry is denied."}, status=status.HTTP_403_FORBIDDEN)
+
+        comment = f"Retry of job {job.id}"
+        try:
+            if job.operation_type == OperationJobType.HOUSEKEEPING:
+                res = execute_housekeeping(domain=job.domain, comment=comment, actor=request.user, request=request)
+                return Response({"retried_from": str(job.id), "result": res})
+            if job.operation_type == OperationJobType.ENABLE_CONSTRAINTS:
+                res = enable_trusted_constraints(domain=job.domain, comment=comment, actor=request.user, request=request)
+                return Response({"retried_from": str(job.id), "result": res})
+            if job.operation_type == OperationJobType.INTEGRITY_CHECK:
+                scope_type = (job.entity_type_snapshot or "DOMAIN").upper()
+                res = run_referential_integrity_check(
+                    domain=job.domain,
+                    scope_type=scope_type if scope_type in {"DOMAIN", "GROUP", "BUSINESS_UNIT"} else "DOMAIN",
+                    group=job.group,
+                    business_unit=job.business_unit,
+                    comment=comment,
+                    actor=request.user,
+                    request=request,
+                )
+                return Response({"retried_from": str(job.id), "result": res})
+            if job.operation_type == OperationJobType.RECREATE_FOREIGN_KEYS:
+                scope_type = "BUSINESS_UNIT" if job.business_unit_id else "DOMAIN"
+                res = recreate_missing_foreign_keys(
+                    domain=job.domain,
+                    scope_type=scope_type,
+                    business_unit=job.business_unit,
+                    comment=comment,
+                    actor=request.user,
+                    request=request,
+                )
+                return Response({"retried_from": str(job.id), "result": res})
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ConflictError as exc:
+            return Response({"detail": exc.message}, status=exc.status_code)
+        except ValidationError as exc:
+            return Response(_validation_error_payload(exc), status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(
+            {
+                "detail": (
+                    f"Job type '{job.operation_type}' requires interactive workflow confirmation and cannot "
+                    "be auto-retried blindly. Launch it from its Business Unit Administration action."
+                )
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )

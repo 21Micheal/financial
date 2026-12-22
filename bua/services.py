@@ -129,6 +129,7 @@ def record_bua_audit(
     target_environment: str = "",
     post_action_status: str = "",
     operation_job_id=None,
+    operator_email_override: str = "",
 ) -> BUAAuditLog:
     """Create an immutable BUA audit record and optionally mirror to central AuditLog."""
     if organization is None and domain is not None:
@@ -151,7 +152,7 @@ def record_bua_audit(
         action_code=action_code,
         action_description=action_description,
         operator=operator if getattr(operator, "is_authenticated", False) else None,
-        operator_email=getattr(operator, "email", "") or "",
+        operator_email=operator_email_override or getattr(operator, "email", "") or "",
         previous_values=previous_values or {},
         new_values=new_values or {},
         comment=comment or "",

@@ -113,6 +113,7 @@ export function AdvancedAdminModal({
     control_desk_days: 30,
     control_desk_interface_days: 14,
   });
+  const [workScheduled, setWorkScheduled] = useState(false);
   const [confirmClearWork, setConfirmClearWork] = useState(false);
   const [workComment, setWorkComment] = useState("");
   const [workLoading, setWorkLoading] = useState(false);
@@ -183,6 +184,7 @@ export function AdvancedAdminModal({
         control_desk_days: data.policy.control_desk_days,
         control_desk_interface_days: data.policy.control_desk_interface_days,
       });
+      setWorkScheduled(Boolean(data.policy.is_scheduled));
     } catch {
       onError("Failed to load work table cleanup preview.");
     } finally {
@@ -308,6 +310,7 @@ export function AdvancedAdminModal({
         dry_run: dryRun,
         confirm_execute: !dryRun && confirmClearWork,
         comment: workComment,
+        is_scheduled: workScheduled,
         ...retentionDays,
       });
       setWorkTablesExec(data);
@@ -806,15 +809,26 @@ export function AdvancedAdminModal({
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E3E8EF] pt-3">
-                <label className="inline-flex items-center gap-2 text-xs text-[#444746]">
-                  <input
-                    type="checkbox"
-                    checked={confirmClearWork}
-                    onChange={(e) => setConfirmClearWork(e.target.checked)}
-                    className="accent-[#287EAD]"
-                  />
-                  <span>Confirm safe deletion of expired staging/work rows (audit logs & active sessions are untouched)</span>
-                </label>
+                <div className="flex flex-col gap-1.5">
+                  <label className="inline-flex items-center gap-2 text-xs text-[#444746]">
+                    <input
+                      type="checkbox"
+                      checked={workScheduled}
+                      onChange={(e) => setWorkScheduled(e.target.checked)}
+                      className="accent-[#287EAD]"
+                    />
+                    <span>Enable scheduled cleanup (`clear_scheduled_work_tables`)</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs text-[#444746]">
+                    <input
+                      type="checkbox"
+                      checked={confirmClearWork}
+                      onChange={(e) => setConfirmClearWork(e.target.checked)}
+                      className="accent-[#287EAD]"
+                    />
+                    <span>Confirm safe deletion of expired staging/work rows (audit logs & active sessions are untouched)</span>
+                  </label>
+                </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"

@@ -82,6 +82,7 @@ def user_capability_map(user) -> dict[str, bool]:
         "can_configure_ssc": is_admin,
         "can_view_jobs": role in READ_ROLES,
         "can_view_audit": role in {Role.PLATFORM_ADMIN, Role.ADMIN, Role.AUDITOR},
+        "can_view_bua_history": role in {Role.PLATFORM_ADMIN, Role.ADMIN, Role.AUDITOR},
         "can_generate_report": role in READ_ROLES,
         "is_read_only": not is_admin,
     }
