@@ -182,6 +182,8 @@ class BusinessUnitNodeSerializer(serializers.ModelSerializer):
             actions.append("archive")
         if caps.get("can_pack_bu") and obj.is_live_environment and obj.archive_designation != ArchiveDesignation.ARCHIVE:
             actions.append("pack")
+        if caps.get("can_delete_bu"):
+            actions.append("delete")
         if caps.get("can_generate_report"):
             actions.append("report")
         return actions

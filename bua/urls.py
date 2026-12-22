@@ -73,6 +73,10 @@ from .views_pack import (
     PackManifestListView,
     PackValidateView,
 )
+from .views_delete import (
+    BusinessUnitDeleteAssessView,
+    BusinessUnitDeleteConfirmView,
+)
 
 urlpatterns = [
     path("dashboard/", BUADashboardView.as_view(), name="bua-dashboard"),
@@ -204,6 +208,16 @@ urlpatterns = [
         "groups/<uuid:group_id>/convert-to-live/",
         ConvertStoreGroupToLiveView.as_view(),
         name="bua-group-convert-live",
+    ),
+    path(
+        "business-units/<uuid:bu_id>/delete/assess/",
+        BusinessUnitDeleteAssessView.as_view(),
+        name="bua-bu-delete-assess",
+    ),
+    path(
+        "business-units/<uuid:bu_id>/delete/confirm/",
+        BusinessUnitDeleteConfirmView.as_view(),
+        name="bua-bu-delete-confirm",
     ),
     path("audit-logs/", BUAAuditLogListView.as_view(), name="bua-audit-logs"),
 ]

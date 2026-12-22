@@ -56,6 +56,7 @@ class AuditEvent(models.TextChoices):
     BUA_UNIT_AMENDED = "bua.unit_amended", "BUA Business Unit Amended"
     BUA_UNIT_COPIED = "bua.unit_copied", "BUA Business Unit Copied"
     BUA_UNIT_MOVED = "bua.unit_moved", "BUA Business Unit Moved"
+    BUA_UNIT_DELETED = "bua.unit_deleted", "BUA Business Unit Deleted"
     BUA_NAME_UPDATED = "bua.name_updated", "BUA Business Unit Name Updated"
     BUA_ADDRESS_UPDATED = "bua.address_updated", "BUA Business Unit Address Updated"
     BUA_SETUP_UPDATED = "bua.setup_updated", "BUA Business Unit Setup Updated"

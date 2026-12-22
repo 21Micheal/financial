@@ -302,6 +302,7 @@ export interface BUAPermissions {
   can_view_archive_failures?: boolean
   can_pack_bu?: boolean
   can_convert_store_group?: boolean
+  can_delete_bu?: boolean
   can_configure_ssc: boolean
   can_view_jobs: boolean
   can_view_audit: boolean
@@ -1443,6 +1444,20 @@ export const buaAPI = {
     groupId: string,
     payload: { confirm_convert: boolean; comment?: string },
   ) => apiClient.post<BUAConvertToLiveResult>(`/bua/groups/${groupId}/convert-to-live/`, payload),
+
+  assessBusinessUnitDelete: (buId: string) =>
+    apiClient.get<BUADeleteAssessment>(`/bua/business-units/${buId}/delete/assess/`),
+
+  confirmBusinessUnitDelete: (
+    buId: string,
+    payload: {
+      confirm_code: string
+      confirm_acknowledge: boolean
+      backup_confirmed: boolean
+      backup_reference: string
+      comment?: string
+    },
+  ) => apiClient.post<BUADeleteResult>(`/bua/business-units/${buId}/delete/confirm/`, payload),
 }
 
 export type BUASyncStatus =
@@ -1732,5 +1747,57 @@ export interface BUAConvertToLiveResult {
   connection_status: BUAConnectionStatus
   converted_unit_count: number
   converted_unit_codes: string[]
+  job_id: string
+}
+
+export interface BUADeleteAssessment {
+  business_unit: {
+    id: string
+    code: string
+    name: string
+    group_code: string
+    group_name: string
+    group_type: BUAGroupType
+    group_type_display: string
+    connection_status: BUAConnectionStatus
+    setup_status: BUASetupStatus
+    archive_designation: 'LIVE' | 'ARCHIVE'
+    has_posted_transactions: boolean
+    sync_required: boolean
+  }
+  can_delete: boolean
+  blockers: Array<{ key: string; label: string; detail: string }>
+  warnings: Array<{ key: string; label: string; detail: string }>
+  module_dependencies: Array<{
+    module_key: string
+    module_label: string
+    implemented: boolean
+    blocking: boolean
+    count: number | null
+    detail: string
+  }>
+  internal_dependencies: {
+    user_access_grants: number
+    user_defaults: number
+    bu_account_references: number
+    address_links: number
+    child_copies: number
+    has_bun_config: boolean
+  }
+  preserved_history: {
+    archive_jobs: number
+    sync_jobs: number
+    pack_manifests: number
+    bua_audit_logs: number
+  }
+}
+
+export interface BUADeleteResult {
+  deleted: boolean
+  deleted_bu_id: string
+  deleted_bu_code: string
+  deleted_bu_name: string
+  group_code: string
+  backup_reference: string
   job_id: string
 }

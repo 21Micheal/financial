@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -42,6 +43,7 @@ import { SyncWorkflowModal } from "../components/bua/SyncWorkflowModal";
 import { ArchiveWorkflowModal } from "../components/bua/ArchiveWorkflowModal";
 import { PackWorkflowModal } from "../components/bua/PackWorkflowModal";
 import { ConvertGroupToLiveModal } from "../components/bua/ConvertGroupToLiveModal";
+import { BusinessUnitDeleteModal } from "../components/bua/BusinessUnitDeleteModal";
 import { useAuthStore } from "../store/authStore";
 import {
   buaAPI,
@@ -234,6 +236,11 @@ export default function BusinessUnitAdminPage() {
     initialUnit?: BUABusinessUnitNode;
   } | null>(null);
   const [convertLiveGroup, setConvertLiveGroup] = useState<BUAGroupNode | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    code: string;
+    name: string;
+  } | null>(null);
   const [sessionContext, setSessionContext] = useState<BUASessionContext | null>(null);
   const [domainAddressesModal, setDomainAddressesModal] = useState<{
     open: boolean;
@@ -714,6 +721,23 @@ export default function BusinessUnitAdminPage() {
           >
             <ArrowUpRight className="h-3 w-3" />
             <span>Convert to Live</span>
+          </button>
+        )}
+
+        {allowed.has("delete") && row.entity_type === "BUSINESS_UNIT" && (
+          <button
+            type="button"
+            onClick={() =>
+              setDeleteTarget({
+                id: row.id,
+                code: row.business_unit_code,
+                name: row.name,
+              })
+            }
+            className="border border-red-200 bg-white p-1.5 text-red-700 hover:bg-red-50"
+            title="Controlled Delete Business Unit"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
           </button>
         )}
 
@@ -1550,6 +1574,18 @@ export default function BusinessUnitAdminPage() {
         open={Boolean(convertLiveGroup)}
         group={convertLiveGroup}
         onClose={() => setConvertLiveGroup(null)}
+        onSuccess={(msg) => {
+          pushToast(msg, "success");
+          void fetchDashboard();
+        }}
+        onError={(msg) => pushToast(msg, "error")}
+      />
+
+      {/* Controlled Business Unit Deletion Modal */}
+      <BusinessUnitDeleteModal
+        open={Boolean(deleteTarget)}
+        target={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
         onSuccess={(msg) => {
           pushToast(msg, "success");
           void fetchDashboard();
