@@ -132,6 +132,10 @@ export interface ManagedUser {
   is_staff: boolean
   is_superuser: boolean
   warning?: string
+  detail?: string
+  invitation_sent?: boolean
+  /** Shown once when Keycloak email invite is unavailable. */
+  temporary_password?: string
 }
 
 export interface ManagedOrganization {

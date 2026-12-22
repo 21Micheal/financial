@@ -1,7 +1,9 @@
 """
-Hub user management API — local RBAC + Keycloak Admin provisioning.
+Hub user management API — Hub is the source of truth for application roles.
 
-Platform admins manage all users. Org admins manage users in their organization.
+Keycloak only stores identity (login / MFA / Microsoft). Role, organization, and
+active status are assigned here. Platform admins manage all users; org admins
+manage users in their organization. New users default to financial_user.
 """
 from __future__ import annotations
 
@@ -20,7 +22,12 @@ from rest_framework.views import APIView
 from audit.models import AuditEvent, AuditLog
 from licensing.models import ClientOrganization
 
-from .keycloak_admin import KeycloakAdminError, sync_enabled, sync_user_to_keycloak
+from .keycloak_admin import (
+    KeycloakAdminError,
+    provision_keycloak_first_login,
+    sync_enabled,
+    sync_user_to_keycloak,
+)
 from .models import Role, User
 
 logger = logging.getLogger(__name__)
@@ -149,9 +156,13 @@ class ManagedUserListCreateView(APIView):
         except IntegrityError:
             return Response({"detail": "A user with that email already exists."}, status=status.HTTP_409_CONFLICT)
 
+        invite: dict = {
+            "invitation_sent": False,
+            "temporary_password": None,
+        }
         try:
             if sync_enabled():
-                sync_user_to_keycloak(user, require_update_password=True)
+                invite = provision_keycloak_first_login(user)
         except KeycloakAdminError as exc:
             logger.exception("Keycloak sync failed after creating %s", email)
             # Keep local allowlist row; surface warning so admin can retry sync
@@ -172,10 +183,25 @@ class ManagedUserListCreateView(APIView):
                 "role": role,
                 "organization_id": str(organization.id) if organization else None,
                 "keycloak_id": user.keycloak_id,
+                "invitation_sent": invite.get("invitation_sent"),
+                "temporary_password_issued": bool(invite.get("temporary_password")),
                 "source": "hub_ui",
             },
         )
-        return Response(_admin_user_payload(user), status=status.HTTP_201_CREATED)
+        payload = _admin_user_payload(user)
+        payload["invitation_sent"] = bool(invite.get("invitation_sent"))
+        if invite.get("temporary_password"):
+            payload["temporary_password"] = invite["temporary_password"]
+            payload["warning"] = (
+                "Keycloak could not email a set-password link (check realm SMTP). "
+                "Share the temporary password with the user; they must change it on first sign-in."
+            )
+        elif payload.get("invitation_sent"):
+            payload["detail"] = (
+                "User provisioned. They will receive a Keycloak email to set their password, "
+                "or they can use Continue with Microsoft if that account matches this email."
+            )
+        return Response(payload, status=status.HTTP_201_CREATED)
 
 
 class ManagedUserDetailView(APIView):
@@ -221,14 +247,23 @@ class ManagedUserDetailView(APIView):
                 return Response({"detail": "Invalid role."}, status=status.HTTP_400_BAD_REQUEST)
             if actor.role != Role.PLATFORM_ADMIN and role == Role.PLATFORM_ADMIN:
                 return Response({"detail": "Org admins cannot assign platform_admin."}, status=status.HTTP_403_FORBIDDEN)
+            if user.id == actor.id and role != user.role:
+                return Response(
+                    {"detail": "You cannot change your own role."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             if user.role != role:
                 user.role = role
                 update_fields.append("role")
                 changes["role"] = role
-                if role == Role.PLATFORM_ADMIN:
-                    user.is_staff = True
-                    user.is_superuser = True
-                    update_fields.extend(["is_staff", "is_superuser"])
+                # Hub is SoT for roles; keep Django staff flags aligned with platform_admin only.
+                want_staff = role == Role.PLATFORM_ADMIN
+                if user.is_staff != want_staff:
+                    user.is_staff = want_staff
+                    update_fields.append("is_staff")
+                if user.is_superuser != want_staff:
+                    user.is_superuser = want_staff
+                    update_fields.append("is_superuser")
 
         if "is_active" in request.data:
             value = bool(request.data.get("is_active"))

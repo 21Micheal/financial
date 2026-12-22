@@ -80,3 +80,51 @@ class ManagedUserApiTests(TestCase):
         self.client.force_authenticate(user=regular)
         response = self.client.get("/api/v1/auth/users/")
         self.assertEqual(response.status_code, 403)
+
+    def test_create_defaults_to_financial_user(self):
+        response = self.client.post(
+            "/api/v1/auth/users/",
+            {
+                "email": "newbie@acme.test",
+                "first_name": "New",
+                "last_name": "User",
+                "organization_id": str(self.org.id),
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["role"], Role.FINANCIAL_USER)
+
+    def test_change_role_and_demote_staff_flags(self):
+        target = User.objects.create_user(
+            email="elevated@acme.test",
+            password=None,
+            first_name="El",
+            last_name="Evated",
+            role=Role.PLATFORM_ADMIN,
+            organization=self.org,
+            has_usable_password=False,
+            is_staff=True,
+            is_superuser=True,
+        )
+        response = self.client.patch(
+            f"/api/v1/auth/users/{target.id}/",
+            {"role": Role.FINANCIAL_USER},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["role"], Role.FINANCIAL_USER)
+        target.refresh_from_db()
+        self.assertEqual(target.role, Role.FINANCIAL_USER)
+        self.assertFalse(target.is_staff)
+        self.assertFalse(target.is_superuser)
+
+    def test_cannot_change_own_role(self):
+        response = self.client.patch(
+            f"/api/v1/auth/users/{self.admin.id}/",
+            {"role": Role.FINANCIAL_USER},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.admin.refresh_from_db()
+        self.assertEqual(self.admin.role, Role.PLATFORM_ADMIN)

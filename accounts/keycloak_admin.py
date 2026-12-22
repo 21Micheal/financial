@@ -211,6 +211,30 @@ class KeycloakAdminClient:
             accept_statuses=(204,),
         )
 
+    def send_execute_actions_email(
+        self,
+        user_id: str,
+        actions: list[str],
+        *,
+        client_id: str | None = None,
+        redirect_uri: str | None = None,
+        lifespan_seconds: int = 43200,
+    ) -> None:
+        """Email the user a Keycloak link to complete required actions (e.g. set password)."""
+        token = self.get_access_token()
+        query: dict[str, str] = {"lifespan": str(lifespan_seconds)}
+        if client_id:
+            query["client_id"] = client_id
+        if redirect_uri:
+            query["redirect_uri"] = redirect_uri
+        self._request(
+            "PUT",
+            self._admin_url(f"/users/{user_id}/execute-actions-email?{urlencode(query)}"),
+            data=actions,
+            token=token,
+            accept_statuses=(204, 200),
+        )
+
     def ensure_user(
         self,
         *,
@@ -288,3 +312,69 @@ def sync_user_to_keycloak(
         user.keycloak_id = keycloak_id
         user.save(update_fields=["keycloak_id"])
     return keycloak_id
+
+
+def provision_keycloak_first_login(user) -> dict:
+    """After Hub create: ensure Keycloak identity and a way to set the first password.
+
+    Prefer Keycloak execute-actions email (UPDATE_PASSWORD). If realm email is not
+    configured, set a one-time temporary password for the admin to share.
+
+    Returns dict with keys: keycloak_id, invitation_sent, temporary_password (optional).
+    """
+    from django.utils.crypto import get_random_string
+
+    if not sync_enabled():
+        return {
+            "keycloak_id": user.keycloak_id,
+            "invitation_sent": False,
+            "temporary_password": None,
+            "detail": "Keycloak Admin sync is disabled.",
+        }
+
+    client = KeycloakAdminClient()
+    keycloak_id = client.ensure_user(
+        email=user.email,
+        first_name=user.first_name,
+        last_name=user.last_name,
+        enabled=user.is_active,
+        require_update_password=True,
+        keycloak_id=user.keycloak_id,
+    )
+    if user.keycloak_id != keycloak_id:
+        user.keycloak_id = keycloak_id
+        user.save(update_fields=["keycloak_id"])
+
+    hub_url = (getattr(settings, "FRONTEND_URL", "") or "").rstrip("/")
+    redirect_uri = f"{hub_url}/login" if hub_url else None
+    oidc_client = getattr(settings, "OIDC_CLIENT_ID", "financial-client")
+
+    try:
+        client.send_execute_actions_email(
+            keycloak_id,
+            ["UPDATE_PASSWORD"],
+            client_id=oidc_client,
+            redirect_uri=redirect_uri,
+        )
+        return {
+            "keycloak_id": keycloak_id,
+            "invitation_sent": True,
+            "temporary_password": None,
+        }
+    except KeycloakAdminError:
+        logger.warning(
+            "execute-actions-email failed for %s; falling back to temporary password",
+            user.email,
+            exc_info=True,
+        )
+
+    temp_password = get_random_string(
+        length=12,
+        allowed_chars="abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789!@#$",
+    )
+    client.set_password(keycloak_id, temp_password, temporary=True)
+    return {
+        "keycloak_id": keycloak_id,
+        "invitation_sent": False,
+        "temporary_password": temp_password,
+    }
