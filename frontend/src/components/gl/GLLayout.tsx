@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, LogOut, Menu, User as UserIcon } from "lucide-react";
 import { clsx } from "../ui/clsx";
+import { GlobalFunctionSearch } from "../shared/GlobalFunctionSearch";
 import { useAuthStore } from "../../store/authStore";
 import { useSignOut } from "../../lib/useSignOut";
 
@@ -68,6 +69,7 @@ export function GLLayout({ navItems, activeId, onSelectNav, children }: GLLayout
 
         {/* User profile & sign out */}
         <div className="flex shrink-0 items-center gap-2.5">
+          <GlobalFunctionSearch compact />
           <div className="hidden flex-col text-right sm:flex">
             <span className="text-xs font-medium leading-tight text-[#1F1F1F]">
               {user?.first_name ? `${user.first_name} ${user.last_name || ""}`.trim() : "Authenticated User"}

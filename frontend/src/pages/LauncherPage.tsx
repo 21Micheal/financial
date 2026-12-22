@@ -7,6 +7,7 @@ import { useAuthStore } from "../store/authStore";
 import { launcherAPI } from "../services/api";
 import { Layout } from "../components/shared/Layout";
 import { WorkspaceCommandBar } from "../components/shared/WorkspaceCommandBar";
+import { GlobalFunctionSearch } from "../components/shared/GlobalFunctionSearch";
 
 type AccessStatus = "ready" | "not_provisioned" | "unavailable";
 type IconType = ComponentType<{ className?: string }>;
@@ -354,7 +355,7 @@ export default function LauncherPage() {
       )}
     >
       {/* ── Top blue command bar ── */}
-      <WorkspaceCommandBar>
+      <WorkspaceCommandBar actions={<GlobalFunctionSearch darkSurface compact />}>
         <span className="truncate text-sm font-semibold tracking-wide text-white">Financial Systems Hub</span>
       </WorkspaceCommandBar>
 

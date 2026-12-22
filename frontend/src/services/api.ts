@@ -1621,6 +1621,31 @@ export const buaAPI = {
 
   getSetupReadiness: (buId: string) =>
     apiClient.get<SetupReadinessResponse>(`/bua/business-units/${buId}/readiness/`),
+
+  getReport: (params: {
+    organization_id?: string
+    scope_type?: 'DOMAIN' | 'GROUP' | 'BUSINESS_UNIT'
+    group_id?: string
+    business_unit_id?: string
+    group_type?: string
+    status?: string
+  }) => apiClient.get<BUAReportPayload>('/bua/report/', { params }),
+
+  downloadReport: (
+    exportFmt: 'pdf' | 'xlsx',
+    params: {
+      organization_id?: string
+      scope_type?: 'DOMAIN' | 'GROUP' | 'BUSINESS_UNIT'
+      group_id?: string
+      business_unit_id?: string
+      group_type?: string
+      status?: string
+    },
+  ) =>
+    apiClient.get<Blob>('/bua/report/', {
+      params: { ...params, export: exportFmt },
+      responseType: 'blob',
+    }),
 }
 
 export const erpRegistryAPI = {
@@ -2573,4 +2598,88 @@ export interface SetupReadinessResponse {
   }
   readiness_domains: Record<string, { name: string; status: string }>
   tasks: SetupReadinessTask[]
+}
+
+export interface BUAReportPayload {
+  report_title: string
+  generated_at: string
+  generated_by: string
+  scope_type: 'DOMAIN' | 'GROUP' | 'BUSINESS_UNIT'
+  scope_label: string
+  organization: { id: string; code: string; name: string }
+  domain: {
+    id: string
+    code: string
+    name: string
+    status: string
+    sync_required: boolean
+    active_operators: number
+    language: string
+  }
+  summary: {
+    group_count: number
+    business_unit_count: number
+    live_units: number
+    store_units: number
+    online_units: number
+    sync_needed_units: number
+  }
+  groups: Array<{
+    id: string
+    code: string
+    name: string
+    group_type: BUAGroupType
+    group_type_display: string
+    status: BUAConnectionStatus
+    status_display: string
+    authorized_unit_count: number
+    total_unit_count: number
+    max_business_units: number
+    sync_required: boolean
+    active_operators: number
+    ssc_active: boolean
+    language_description: string
+    last_action_code: string
+    last_action_at: string | null
+  }>
+  business_units: Array<{
+    id: string
+    code: string
+    name: string
+    description: string
+    lookup_code: string
+    group_code: string
+    group_name: string
+    group_type: BUAGroupType
+    group_type_display: string
+    status: BUAConnectionStatus
+    status_display: string
+    setup_status: BUASetupStatus
+    setup_status_display: string
+    sync_required: boolean
+    archive_designation: string
+    active_operators: number
+    ssc_active: boolean
+    ssc_connectivity: string
+    data_access_group: string
+    language_code: string
+    language_description: string
+    pivot_currency: string
+    v1_currency_code: string
+    v1_balancing: string
+    v2_post_rule: string
+    v3_summary: string
+    v4_enabled: boolean
+    v5_enabled: boolean
+    memo_enabled: boolean
+    effective_max_periods: number
+    primary_budget_ledger: string
+    purchase_commitment_ledger: string
+    expected_revenue_ledger: string
+    active_ledgers: string
+    report_models: string
+    payment_drive_path: string
+    last_action_code: string
+    last_action_at: string | null
+  }>
 }

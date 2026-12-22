@@ -80,6 +80,7 @@ class AuditEvent(models.TextChoices):
     LEDGER_ASSIGNMENTS_UPDATED = "ledger.assignments_updated", "Business Unit Ledger Assignments Updated"
     REPORT_MODEL_SAVED = "ledger.report_model_saved", "Report Model Updated"
     FILTER_DICT_REGENERATED = "ledger.filter_dict_regenerated", "Filter Data Dictionary Regenerated"
+    BUA_REPORT_GENERATED = "bua.report_generated", "BUA Administration Report Generated"
 
 
 class AuditLog(models.Model):

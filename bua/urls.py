@@ -78,6 +78,7 @@ from .views_delete import (
     BusinessUnitDeleteAssessView,
     BusinessUnitDeleteConfirmView,
 )
+from .views_report import BusinessUnitReportView
 from .views_advanced import (
     AmendBaseLanguageView,
     ClearWorkTablesView,
@@ -246,4 +247,5 @@ urlpatterns = [
     path("advanced/foreign-keys/recreate/", RecreateForeignKeysView.as_view(), name="bua-adv-recreate-fks"),
     path("audit-logs/", BUAAuditLogListView.as_view(), name="bua-audit-logs"),
     path("history/", BUAAuditLogListView.as_view(), name="bua-history"),
+    path("report/", BusinessUnitReportView.as_view(), name="bua-report"),
 ]

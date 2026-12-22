@@ -49,6 +49,7 @@ import { PackWorkflowModal } from "../components/bua/PackWorkflowModal";
 import { ConvertGroupToLiveModal } from "../components/bua/ConvertGroupToLiveModal";
 import { BusinessUnitDeleteModal } from "../components/bua/BusinessUnitDeleteModal";
 import { AdvancedAdminModal, type AdvancedTabKey } from "../components/bua/AdvancedAdminModal";
+import { BUAReportModal, type ReportTargetSpec } from "../components/bua/BUAReportModal";
 import { useAuthStore } from "../store/authStore";
 import {
   buaAPI,
@@ -159,13 +160,6 @@ function renderSSCBadge(sscActive: boolean, connectivity: BUAConnectivityStatus,
   );
 }
 
-interface ActionNoticeModalState {
-  title: string;
-  action: string;
-  entityLabel: string;
-  phaseNote: string;
-}
-
 export default function BusinessUnitAdminPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -208,7 +202,7 @@ export default function BusinessUnitAdminPage() {
 
   // Modals / Audit panel
   const [statusTarget, setStatusTarget] = useState<StatusTarget | null>(null);
-  const [actionModal, setActionModal] = useState<ActionNoticeModalState | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTargetSpec | null>(null);
   const [groupModal, setGroupModal] = useState<{ open: boolean; group: BUAGroupNode | null }>({
     open: false,
     group: null,
@@ -485,12 +479,33 @@ export default function BusinessUnitAdminPage() {
     setViewLevel("units");
   };
 
-  const openContextualAction = (action: string, entityLabel: string, phaseNote: string) => {
-    setActionModal({
-      title: `${action} — ${entityLabel}`,
-      action,
-      entityLabel,
-      phaseNote,
+  const openReportForRow = (row: BUADomainNode | BUAGroupNode | BUABusinessUnitNode) => {
+    const orgId =
+      row.entity_type === "DOMAIN"
+        ? row.organization_id
+        : selectedOrgId || dashboard?.selected_organization_id;
+    if (row.entity_type === "DOMAIN") {
+      setReportTarget({
+        organizationId: orgId,
+        scopeType: "DOMAIN",
+        label: row.name,
+      });
+      return;
+    }
+    if (row.entity_type === "GROUP") {
+      setReportTarget({
+        organizationId: orgId,
+        scopeType: "GROUP",
+        groupId: row.id,
+        label: `${row.business_unit_code} — ${row.name}`,
+      });
+      return;
+    }
+    setReportTarget({
+      organizationId: orgId,
+      scopeType: "BUSINESS_UNIT",
+      businessUnitId: row.id,
+      label: `${row.business_unit_code} — ${row.name}`,
     });
   };
 
@@ -868,15 +883,9 @@ export default function BusinessUnitAdminPage() {
         {allowed.has("report") && (
           <button
             type="button"
-            onClick={() =>
-              openContextualAction(
-                "Report",
-                `${row.business_unit_code} (${row.name})`,
-                "Business Unit Administration Report (Preview, Print, PDF, Excel) is implemented in Phase 8.",
-              )
-            }
+            onClick={() => openReportForRow(row)}
             className="border border-[#C8CDD2] bg-white p-1.5 text-[#444746] hover:bg-[#F6F8FC] hover:text-[#1F1F1F]"
-            title="Report"
+            title="Generate BUA Report (Preview / Print / PDF / Excel)"
           >
             <FileBarChart2 className="h-3.5 w-3.5" />
           </button>
@@ -1519,6 +1528,30 @@ export default function BusinessUnitAdminPage() {
                   >
                     <MapPin className="h-3.5 w-3.5 text-[#287EAD]" />
                     Addresses
+                  </button>
+                )}
+
+                {viewLevel !== "domains" && dashboard?.permissions.can_generate_report && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setReportTarget({
+                        organizationId: selectedOrgId || dashboard?.selected_organization_id,
+                        scopeType: viewLevel === "units" && selectedGroup ? "GROUP" : "DOMAIN",
+                        groupId: viewLevel === "units" && selectedGroup ? selectedGroup.id : undefined,
+                        groupType: groupTypeFilter,
+                        statusFilter,
+                        label:
+                          viewLevel === "units" && selectedGroup
+                            ? `${selectedGroup.code} — ${selectedGroup.name}`
+                            : dashboard?.domain.name || "Domain",
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 border border-[#C8CDD2] bg-white px-3 py-1.5 text-xs font-medium text-[#1F1F1F] hover:bg-[#F6F8FC]"
+                    title="Generate scoped Business Unit Administration Report"
+                  >
+                    <FileBarChart2 className="h-3.5 w-3.5 text-[#287EAD]" />
+                    Report
                   </button>
                 )}
 
@@ -2188,37 +2221,12 @@ export default function BusinessUnitAdminPage() {
         </div>
       )}
 
-      {/* Contextual Action Info Modal (Phase 8 Report placeholder) */}
-      {actionModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="w-full max-w-md border border-[#C8CDD2] bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#C8CDD2] bg-[#F6F8FC] px-5 py-3.5">
-              <h3 className="text-sm font-semibold text-[#1F1F1F]">{actionModal.title}</h3>
-              <button type="button" onClick={() => setActionModal(null)}>
-                <X className="h-4 w-4 text-[#5F6368]" />
-              </button>
-            </div>
-            <div className="space-y-3 p-5 text-sm text-[#444746]">
-              <p>
-                Action <strong>{actionModal.action}</strong> is authorized for{" "}
-                <strong>{actionModal.entityLabel}</strong>.
-              </p>
-              <p className="text-xs text-[#287EAD]">
-                {actionModal.phaseNote}
-              </p>
-              <div className="flex justify-end pt-2">
-                <button
-                  type="button"
-                  onClick={() => setActionModal(null)}
-                  className="bg-[#287EAD] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6a92]"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Business Unit Administration Report Modal (Preview, Print, PDF, Excel) */}
+      <BUAReportModal
+        open={Boolean(reportTarget)}
+        target={reportTarget}
+        onClose={() => setReportTarget(null)}
+      />
     </BUALayout>
   );
 }
